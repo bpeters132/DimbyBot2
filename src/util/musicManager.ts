@@ -37,6 +37,8 @@ import {
 } from "./localFilesystemMediaQuery.js"
 import {
     isBlockedUserMediaUrl,
+    resolveUserMediaQueryForLavalink,
+    searchTracksUseBlockedUserMedia,
     trimmedHttpUrlQuery,
     USER_MEDIA_URL_BLOCKED,
 } from "./userMediaUrl.js"
@@ -179,12 +181,6 @@ export async function handleQueryAndPlay(
                 )
         }
 
-        const urlQuery = trimmedHttpUrlQuery(query)
-        const isUrl = urlQuery != null
-        let potentialUrlTrackInfo: Track | UnresolvedTrack | null = null
-        let stringForLocalSearch = query
-        let localMatchSourceIsUrlTitle = false
-
         if (isBlockedUserMediaUrl(query)) {
             return {
                 success: false,
@@ -201,12 +197,34 @@ export async function handleQueryAndPlay(
             }
         }
 
+        // Pin HTTP redirects before Lavalink. Lavaplayer re-loads Location (up to 5 hops)
+        // and would otherwise fetch a private host the first-hop deny already allowed.
+        const pinnedQuery = await resolveUserMediaQueryForLavalink(query)
+        if (pinnedQuery == null) {
+            return {
+                success: false,
+                feedbackText: USER_MEDIA_URL_BLOCKED,
+            }
+        }
+
+        const urlQuery = trimmedHttpUrlQuery(pinnedQuery)
+        const isUrl = urlQuery != null
+        let potentialUrlTrackInfo: Track | UnresolvedTrack | null = null
+        let stringForLocalSearch = query
+        let localMatchSourceIsUrlTitle = false
+
         if (isUrl) {
             try {
                 client.debug(
                     `[MusicManager] Query is a URL. Probing Lavalink for title: "${urlQuery}"`
                 )
                 const probeResult = await player.search(urlQuery, requester)
+                if (searchTracksUseBlockedUserMedia(probeResult?.tracks)) {
+                    return {
+                        success: false,
+                        feedbackText: USER_MEDIA_URL_BLOCKED,
+                    }
+                }
                 const plt = probeResult?.loadType as string | undefined
                 if (
                     probeResult &&
@@ -543,6 +561,12 @@ export async function handleQueryAndPlay(
             } else {
                 try {
                     searchResult = await player.search(urlQuery, requester)
+                    if (searchTracksUseBlockedUserMedia(searchResult?.tracks)) {
+                        return {
+                            success: false,
+                            feedbackText: USER_MEDIA_URL_BLOCKED,
+                        }
+                    }
                     mainSearchAttempts.push({
                         source: "direct-url",
                         success: true,

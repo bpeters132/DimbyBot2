@@ -193,6 +193,141 @@ export function isBlockedUserMediaUrl(query: string): boolean {
 }
 
 /**
+ * Lavaplayer's HTTP source does not follow redirects inside the HTTP client
+ * (`NoRedirectsStrategy`). It returns the `Location` as a new `AudioReference`,
+ * and `DefaultAudioPlayerManager` loads that URL (up to 5 hops) with no callback
+ * into this deny. A public URL can 302 to `http://127.0.0.1`, `http://postgres-db:5432`,
+ * or link-local IMDS after {@link isBlockedUserMediaUrl} already allowed the first hop.
+ * Match that hop limit here and hand Lavalink only a URL that did not redirect.
+ */
+const MAX_USER_MEDIA_REDIRECTS = 5
+
+export type UserMediaRedirectResponse = {
+    status: number
+    headers: { get(name: string): string | null }
+    /** Drop the body so a preflight does not download the media. */
+    cancel?: () => Promise<void> | void
+}
+
+export type UserMediaRedirectFetch = (
+    url: string,
+    init: { redirect: "manual"; signal: AbortSignal }
+) => Promise<UserMediaRedirectResponse>
+
+function userMediaHttpCandidates(query: string): string[] {
+    const trimmed = query.trim()
+    const candidates = [trimmed]
+    const unwrappedPrefix = unwrapLavalinkSourcePrefix(trimmed)
+    if (unwrappedPrefix != null) candidates.push(unwrappedPrefix.trim())
+    const unwrappedLink = unwrapDirectLinkSourcePrefix(trimmed)
+    if (unwrappedLink !== trimmed) candidates.push(unwrappedLink.trim())
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const candidate of candidates) {
+        if (!isHttpUrlQuery(candidate)) continue
+        const httpUrl = rewriteIcySchemeToHttp(candidate)
+        if (seen.has(httpUrl)) continue
+        seen.add(httpUrl)
+        out.push(httpUrl)
+    }
+    return out
+}
+
+function isUserMediaRedirectStatus(status: number): boolean {
+    return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+}
+
+async function defaultUserMediaRedirectFetch(
+    url: string,
+    init: { redirect: "manual"; signal: AbortSignal }
+): Promise<UserMediaRedirectResponse> {
+    const res = await fetch(url, { method: "GET", redirect: "manual", signal: init.signal })
+    return {
+        status: res.status,
+        headers: res.headers,
+        cancel: () => res.body?.cancel(),
+    }
+}
+
+async function followUserMediaRedirects(
+    start: string,
+    fetchImpl: UserMediaRedirectFetch
+): Promise<string | null> {
+    let current = start
+    const seen = new Set<string>()
+    for (let hop = 0; hop <= MAX_USER_MEDIA_REDIRECTS; hop++) {
+        if (isBlockedUserMediaUrl(current)) return null
+        if (seen.has(current)) return null
+        seen.add(current)
+        let res: UserMediaRedirectResponse
+        try {
+            res = await fetchImpl(current, {
+                redirect: "manual",
+                signal: AbortSignal.timeout(8_000),
+            })
+        } catch {
+            return null
+        }
+        try {
+            if (!isUserMediaRedirectStatus(res.status)) return current
+            if (hop === MAX_USER_MEDIA_REDIRECTS) return null
+            const location = res.headers.get("location")?.trim()
+            if (!location) return null
+            let next: string
+            try {
+                next = new URL(location, current).toString()
+            } catch {
+                return null
+            }
+            if (!isHttpUrlQuery(next)) return null
+            current = rewriteIcySchemeToHttp(next)
+        } finally {
+            await res.cancel?.()
+        }
+    }
+    return null
+}
+
+/**
+ * Query Lavalink should load for this user string.
+ * Non-HTTP text is returned trimmed, with no network I/O.
+ * HTTP(S) / `icy://` (including one peeled `link:` / `yt:` / `local:` prefix) is followed
+ * manually. Returns null when any hop is private, non-HTTP, a loop, or the hop limit.
+ * The returned URL is the last hop so Lavalink does not request the redirecting URL.
+ */
+export async function resolveUserMediaQueryForLavalink(
+    query: string,
+    fetchImpl: UserMediaRedirectFetch = defaultUserMediaRedirectFetch
+): Promise<string | null> {
+    const candidates = userMediaHttpCandidates(query)
+    if (candidates.length === 0) return query.trim()
+    let resolved: string | null = null
+    for (const start of candidates) {
+        resolved = await followUserMediaRedirects(start, fetchImpl)
+        if (resolved == null) return null
+    }
+    return resolved
+}
+
+type UserMediaTrackRef = {
+    info?: { uri?: string | null; identifier?: string | null } | null
+}
+
+/** True when a Lavalink track URI or HTTP identifier points at a denied host. */
+export function searchTracksUseBlockedUserMedia(
+    tracks: readonly UserMediaTrackRef[] | null | undefined
+): boolean {
+    if (!tracks) return false
+    for (const track of tracks) {
+        const uri = track.info?.uri?.trim() ?? ""
+        const identifier = track.info?.identifier?.trim() ?? ""
+        if (uri && isBlockedUserMediaUrl(uri)) return true
+        if (identifier && identifier !== uri && isBlockedUserMediaUrl(identifier)) return true
+    }
+    return false
+}
+
+/**
  * Authority hostname as written in the URL, before WHATWG IPv4 canonicalization.
  * `new URL(...).hostname` rewrites `010.0.0.1` / `010.1` to `8.0.0.1`; this returns
  * the raw host so {@link isBlockedIpv4} can apply Java-style decimal parsing

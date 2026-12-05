@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import { after, before, describe, it } from "node:test"
 import type { Player, Track } from "lavalink-client"
 import {
     PLAYLIST_SEARCH_TRANSIENT_ERROR,
@@ -38,6 +38,14 @@ function mockPlayer(searchImpl: (...args: unknown[]) => Promise<unknown>): Playe
 }
 
 describe("searchTracksForPlaylist", () => {
+    const previousFetch = globalThis.fetch
+    before(() => {
+        globalThis.fetch = async () => new Response(null, { status: 200 })
+    })
+    after(() => {
+        globalThis.fetch = previousFetch
+    })
+
     it("rejects blank queries without calling Lavalink", async () => {
         let called = false
         const player = mockPlayer(async () => {

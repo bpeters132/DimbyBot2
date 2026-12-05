@@ -4,7 +4,11 @@ import { withGuildPlayerQueueLock } from "./guildPlayerQueueLock.js"
 import { isSameLivePlayer } from "./livePlayerIdentity.js"
 import { loggerFromPartial } from "./loggerFromPartial.js"
 import { isBlockedLocalFilesystemMediaQuery } from "./localFilesystemMediaQuery.js"
-import { isBlockedUserMediaUrl } from "./userMediaUrl.js"
+import {
+    isBlockedUserMediaUrl,
+    resolveUserMediaQueryForLavalink,
+    searchTracksUseBlockedUserMedia,
+} from "./userMediaUrl.js"
 import {
     companionPlaybackConfig,
     COMPANION_RESOLVED_FLAG,
@@ -166,12 +170,19 @@ async function hydrateNativeMetadataTrack(
     if (isBlockedLocalFilesystemMediaQuery(uri, { guildId: player.guildId })) {
         throw new Error(`cannot play blocked local filesystem path: ${uri}`)
     }
+    const pinned = await resolveUserMediaQueryForLavalink(uri)
+    if (pinned == null) {
+        throw new Error(`cannot play blocked user-media URL: ${uri}`)
+    }
     let res: Awaited<ReturnType<Player["search"]>>
     try {
-        res = await player.search(uri, track.requester)
+        res = await player.search(pinned, track.requester)
     } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err)
         throw new Error(`Lavalink search failed for ${uri}: ${msg}`, { cause: err })
+    }
+    if (searchTracksUseBlockedUserMedia(res?.tracks)) {
+        throw new Error(`cannot play blocked user-media URL: ${uri}`)
     }
     const first = res?.tracks?.[0]
     const encoded =
