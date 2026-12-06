@@ -6,6 +6,9 @@ if [ -z "${LAVALINK_PASSWORD:-}" ]; then
     exit 1
 fi
 
+# 127.0.0.1 is otherwise rejected by block-private-egress.sh. That script allows
+# TCP to LAVALINK_PORT only, so this probe can run and user redirects to other
+# loopback ports cannot.
 curl --fail --silent \
     --connect-timeout 2 \
     --max-time "${LAVALINK_CURL_TIMEOUT:-5}" \

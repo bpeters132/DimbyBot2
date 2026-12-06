@@ -7,4 +7,16 @@ Lavalink `http: true` is required for **Companion stream URL** playback. Allowli
 - Allow only the companion origin — rejected; it would break catalog URL play.
 - Leave user URLs unfiltered — rejected; a pasted `http://postgres-db:5432` or `http://postgres-db.bot_internal:5432` could reach the compose network through Lavalink HTTP.
 - Allowlist known public music hosts only — rejected for this slice; public HTTP(S) URLs stay valid search input as long as the host is not private or Docker-internal.
-- Destination-IP pinning inside Lavalink (or an HTTP proxy that resolves, validates, and pins the dest IP) — out of scope; Lavalink’s HTTP source has no pin-IP hook, and bot-side DNS would be TOCTOU. Hostname denial at the user search boundary is the chosen control.
+- Destination-IP pinning inside Lavaplayer — still no hook. `HttpAudioSourceManager` uses `NoRedirectsStrategy`, then `DefaultAudioPlayerManager` reloads `Location` up to the hardcoded `MAXIMUM_LOAD_REDIRECTS` (5). `sources.http` is only on/off. `httpConfig` (Lavalink PR 595) is a forward proxy for that HTTP source so the node IP is not exposed; it does not deny private ranges, and youtube-plugin / lavasrc do not use it.
+- Turning `sources.http` off — rejected; companion stream URLs are HTTP-source playback.
+- Bot preflight alone — not sufficient. A public origin can answer the bot’s one GET with a non-redirect and answer Lavalink’s later GET with a redirect to loopback, link-local, or a Compose name. `searchTracksUseBlockedUserMedia` runs only after that GET.
+
+**Lavalink egress (closes the second fetch)**
+
+Lavalink 4.2.2 has no setting to stop that redirect reload. The container instead rejects the connect:
+
+- Compose network `playback` holds Lavalink, `yt-cipher`, `invidious-companion`, and `spotify-tokener`. `dimbybot` joins `playback` and `internal`. `postgres-db` stays on `internal` only, so Lavalink has no route to it.
+- `Lavalink/block-private-egress.sh` runs before `java`, with `cap_add: NET_ADMIN` on the Lavalink service only (container network namespace, not host firewall, not privileged mode). It REJECTS outbound to `0.0.0.0/8`, loopback, RFC1918, `169.254.0.0/16`, `100.64.0.0/10`, IPv6 loopback, `fc00::/7`, `fe80::/10`, and the IPv4-mapped forms of those IPv4 ranges. Public destinations stay open (YouTube search, SoundCloud, Discord voice, Maven, direct HTTP and icy, including a public redirect target).
+- Exceptions, resolved at start: `spotify-tokener`, the host of `LAVALINK_YOUTUBE_CIPHER_URL` (default `yt-cipher`), and the host of `INVIDIOUS_COMPANION_URL` (default `invidious-companion`). Docker DNS is allowed only on port 53. Loopback TCP is allowed only to `LAVALINK_PORT` so the `/version` healthcheck can run. A resolved exception in loopback, `0.0.0.0/8`, or link-local aborts startup. If the rules cannot be installed, the entrypoint exits and playback does not start.
+
+Deploy copies `docker-compose.yml` as it already does. No host iptables change. After a companion container is recreated and receives a new address, restart Lavalink so the exception list is resolved again (the deploy script already recreates Lavalink). A public IP that changes after the connect is still not pinned; a connect to a private address is rejected.

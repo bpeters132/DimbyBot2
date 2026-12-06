@@ -104,8 +104,9 @@ lavalink:
       twitch: true
       vimeo: true
       nico: true
-      # Enabled so Lavalink can play companion-proxied YouTube audio. The bot only enqueues
-      # URLs on the Docker network (http://invidious-companion:8282/...), never user-supplied HTTP.
+      # Enabled so Lavalink can play companion-proxied YouTube audio and direct HTTP/icy.
+      # Lavaplayer reloads redirects (MAXIMUM_LOAD_REDIRECTS = 5) with no deny hook.
+      # block-private-egress.sh rejects private destinations, including a later hop.
       http: true
       local: false
     filters: # All filters are enabled by default
@@ -146,6 +147,9 @@ echo "Lavalink Entrypoint: application.yml generated successfully."
 # The 'exec' command replaces the current shell process with the java process.
 # This ensures that java becomes the main process (PID 1) in the container,
 # which is important for signal handling (like stopping the container).
+
+echo "Lavalink Entrypoint: Blocking private and reserved egress..."
+/bin/sh /app/block-private-egress.sh || exit 1
 
 echo "Lavalink Entrypoint: Executing 'java -jar Lavalink.jar'..."
 exec java -jar Lavalink.jar
