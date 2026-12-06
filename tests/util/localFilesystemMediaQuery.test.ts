@@ -40,6 +40,28 @@ describe("looksLikeLocalFilesystemMediaQuery", () => {
             false
         )
         assert.equal(looksLikeLocalFilesystemMediaQuery("ytsearch:rick astley"), false)
+        assert.equal(looksLikeLocalFilesystemMediaQuery("track with .. in the title"), false)
+    })
+
+    it("flags a parent segment that is not a prefix", () => {
+        assert.equal(
+            looksLikeLocalFilesystemMediaQuery("notdownloads/../downloads/999_abc_song.wav"),
+            true
+        )
+        assert.equal(
+            looksLikeLocalFilesystemMediaQuery("local:notdownloads/../downloads/999_abc_song.wav"),
+            true
+        )
+        assert.equal(
+            looksLikeLocalFilesystemMediaQuery(
+                "link:notdownloads/../downloads/other_guild_song.wav"
+            ),
+            true
+        )
+        assert.equal(
+            looksLikeLocalFilesystemMediaQuery("foo\\..\\downloads\\other_guild_song.wav"),
+            true
+        )
     })
 })
 
@@ -112,5 +134,15 @@ describe("isPermittedGuildDownloadPlaybackPath / isBlockedLocalFilesystemMediaQu
             }),
             true
         )
+    })
+
+    it("blocks a mid-path parent segment that resolves onto another guild's download", () => {
+        const guildId = "111222333444555666"
+        const otherGuild = "999888777666555444"
+        const otherName = `${guildDownloadFilePrefix(otherGuild)}abcd1234efgh5678_Song Title.wav`
+        const traversal = `notdownloads/../downloads/${otherName}`
+        assert.equal(isBlockedLocalFilesystemMediaQuery(traversal, { guildId }), true)
+        assert.equal(isBlockedLocalFilesystemMediaQuery(`local:${traversal}`, { guildId }), true)
+        assert.equal(isPermittedGuildDownloadPlaybackPath(guildId, traversal), false)
     })
 })

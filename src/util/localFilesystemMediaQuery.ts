@@ -22,6 +22,15 @@ function filesystemQueryCandidates(query: string): string[] {
 }
 
 /**
+ * Java `File` resolves a `..` segment anywhere in a relative identifier
+ * (`notdownloads/../downloads/other_guild.wav` is the shared volume).
+ * A leading `../` check does not see that form. Song titles such as "AC/DC" have no such segment.
+ */
+function hasParentPathSegment(candidate: string): boolean {
+    return candidate.split(/[/\\]/).some((part) => part === "..")
+}
+
+/**
  * True when `query` looks like a host filesystem path that Lavalink would open.
  * `local:` sends the remainder as a `/loadtracks` identifier with no search prefix.
  * `link:` / `uri:` send the remainder as a raw identifier (a path is then loaded locally).
@@ -43,6 +52,7 @@ export function looksLikeLocalFilesystemMediaQuery(query: string): boolean {
         ) {
             return true
         }
+        if (hasParentPathSegment(candidate)) return true
         if (candidate.startsWith("~/")) return true
         // Compose mounts the shared volume at `/app/downloads`; relative to Lavalink cwd.
         if (/^downloads[/\\]/i.test(candidate)) return true
@@ -76,6 +86,7 @@ export function localFilesystemPathFromQuery(query: string): string | null {
             candidate.startsWith(".\\") ||
             candidate.startsWith("..\\") ||
             candidate.startsWith("~/") ||
+            hasParentPathSegment(candidate) ||
             /^downloads[/\\]/i.test(candidate)
         ) {
             return candidate
