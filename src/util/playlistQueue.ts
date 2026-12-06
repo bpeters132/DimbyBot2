@@ -14,7 +14,12 @@ import {
     isBlockedLocalFilesystemMediaQuery,
     USER_LOCAL_FILE_QUERY_BLOCKED,
 } from "./localFilesystemMediaQuery.js"
-import { isBlockedUserMediaUrl, USER_MEDIA_URL_BLOCKED } from "./userMediaUrl.js"
+import {
+    isBlockedUserMediaUrl,
+    resolveUserMediaQueryForLavalink,
+    searchTracksUseBlockedUserMedia,
+    USER_MEDIA_URL_BLOCKED,
+} from "./userMediaUrl.js"
 import {
     isPlaylistLoadType,
     queueMetadataTrackFromFields,
@@ -285,11 +290,18 @@ export async function searchTracksForPlaylist(
     if (isBlockedLocalFilesystemMediaQuery(trimmed)) {
         return { ok: false, error: USER_LOCAL_FILE_QUERY_BLOCKED }
     }
+    const pinned = await resolveUserMediaQueryForLavalink(trimmed)
+    if (pinned == null) {
+        return { ok: false, error: USER_MEDIA_URL_BLOCKED }
+    }
     let res
     try {
-        res = await player.search(trimmed, requester)
+        res = await player.search(pinned, requester)
     } catch {
         return { ok: false, error: PLAYLIST_SEARCH_TRANSIENT_ERROR }
+    }
+    if (searchTracksUseBlockedUserMedia(res?.tracks)) {
+        return { ok: false, error: USER_MEDIA_URL_BLOCKED }
     }
     if (!res?.tracks?.length) {
         return { ok: false, error: "No tracks found." }

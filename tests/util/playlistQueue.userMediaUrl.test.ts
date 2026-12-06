@@ -116,12 +116,18 @@ describe("searchTracksForPlaylist user-media deny", () => {
     it("still searches public catalog URLs", async () => {
         const searched: string[] = []
         const player = mockPlayer(searched)
-        const result = await searchTracksForPlaylist(
-            player,
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            { id: "user-1" }
-        )
-        assert.equal(result.ok, true)
-        assert.deepEqual(searched, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
+        const previousFetch = globalThis.fetch
+        globalThis.fetch = async () => new Response(null, { status: 200 })
+        try {
+            const result = await searchTracksForPlaylist(
+                player,
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                { id: "user-1" }
+            )
+            assert.equal(result.ok, true)
+            assert.deepEqual(searched, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
+        } finally {
+            globalThis.fetch = previousFetch
+        }
     })
 })

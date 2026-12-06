@@ -325,17 +325,23 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         assert.ok(meta)
         assert.equal(isYoutubePlaybackReady(meta), false)
         const player = mockWindowPlayer("g-http-meta", [], meta)
-        const result = await ensureCurrentPlayable(
-            () => player,
-            "g-http-meta",
-            configWithFetch(companionOkFetch())
-        )
-        assert.equal(result, "ok")
-        const current = player.queue.current as Track
-        assert.ok(current)
-        assert.equal(isYoutubePlaybackReady(current), true)
-        assert.ok(typeof current.encoded === "string" && current.encoded.length > 0)
-        assert.equal(current.requester, "user-restore")
+        const previousFetch = globalThis.fetch
+        globalThis.fetch = async () => new Response(null, { status: 200 })
+        try {
+            const result = await ensureCurrentPlayable(
+                () => player,
+                "g-http-meta",
+                configWithFetch(companionOkFetch())
+            )
+            assert.equal(result, "ok")
+            const current = player.queue.current as Track
+            assert.ok(current)
+            assert.equal(isYoutubePlaybackReady(current), true)
+            assert.ok(typeof current.encoded === "string" && current.encoded.length > 0)
+            assert.equal(current.requester, "user-restore")
+        } finally {
+            globalThis.fetch = previousFetch
+        }
     })
 
     it("skips HTTP metadata when Lavalink search returns nothing", async () => {
@@ -348,13 +354,19 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         assert.ok(meta)
         const player = mockWindowPlayer("g-http-miss", [], meta)
         player.search = async () => ({ tracks: [] }) as never
-        const result = await ensureCurrentPlayable(
-            () => player,
-            "g-http-miss",
-            configWithFetch(companionOkFetch())
-        )
-        assert.equal(result, "empty")
-        assert.equal(player.queue.current, null)
+        const previousFetch = globalThis.fetch
+        globalThis.fetch = async () => new Response(null, { status: 200 })
+        try {
+            const result = await ensureCurrentPlayable(
+                () => player,
+                "g-http-miss",
+                configWithFetch(companionOkFetch())
+            )
+            assert.equal(result, "empty")
+            assert.equal(player.queue.current, null)
+        } finally {
+            globalThis.fetch = previousFetch
+        }
     })
 
     it("defers Spotify catalog current when Lavalink YouTube search throws", async () => {
