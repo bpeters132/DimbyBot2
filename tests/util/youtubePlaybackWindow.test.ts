@@ -369,6 +369,123 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         }
     })
 
+    it("retries HTTP metadata after a transient redirect preflight failure", async () => {
+        const uri = "https://cdn.example/a.mp3"
+        const meta = queueMetadataTrackFromFields({
+            title: "File",
+            author: "Host",
+            uri,
+            duration: 1000,
+        })
+        assert.ok(meta)
+        const player = mockWindowPlayer("g-preflight-blip", [], meta)
+        let searches = 0
+        player.search = async (query: string) => {
+            searches += 1
+            return {
+                tracks: [
+                    {
+                        encoded: "enc-after-retry",
+                        info: {
+                            title: "File",
+                            author: "Host",
+                            uri: query,
+                            duration: 1000,
+                            identifier: "a",
+                            sourceName: "http",
+                        },
+                    },
+                ],
+            } as never
+        }
+        const previousFetch = globalThis.fetch
+        let attempts = 0
+        globalThis.fetch = (async () => {
+            attempts += 1
+            if (attempts === 1) {
+                const err = new Error("The operation was aborted due to timeout")
+                err.name = "TimeoutError"
+                throw err
+            }
+            return new Response(null, { status: 200 })
+        }) as typeof fetch
+        try {
+            const first = await ensureCurrentPlayable(
+                () => player,
+                "g-preflight-blip",
+                configWithFetch(companionOkFetch())
+            )
+            assert.equal(first, "deferred")
+            assert.equal(player.queue.current, meta)
+            assert.equal(searches, 0)
+            const second = await ensureCurrentPlayable(
+                () => player,
+                "g-preflight-blip",
+                configWithFetch(companionOkFetch())
+            )
+            assert.equal(second, "ok")
+            assert.equal(searches, 1)
+            assert.equal(isYoutubePlaybackReady(player.queue.current as Track), true)
+            assert.equal((player.queue.current as Track).encoded, "enc-after-retry")
+        } finally {
+            globalThis.fetch = previousFetch
+        }
+    })
+
+    it("keeps dropping HTTP metadata whose redirect hop is a blocked host", async () => {
+        const uri = "https://evil.example/start"
+        const meta = queueMetadataTrackFromFields({
+            title: "Trap",
+            author: "Host",
+            uri,
+            duration: 1000,
+        })
+        assert.ok(meta)
+        const player = mockWindowPlayer("g-preflight-block", [], meta)
+        let searches = 0
+        const requested: string[] = []
+        player.search = async () => {
+            searches += 1
+            return { tracks: [] } as never
+        }
+        const previousFetch = globalThis.fetch
+        globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+            const url =
+                typeof input === "string"
+                    ? input
+                    : input instanceof URL
+                      ? input.toString()
+                      : input.url
+            requested.push(url)
+            return new Response(null, {
+                status: 302,
+                headers: { location: "http://127.0.0.1/secret" },
+            })
+        }) as typeof fetch
+        try {
+            const first = await ensureCurrentPlayable(
+                () => player,
+                "g-preflight-block",
+                configWithFetch(companionOkFetch())
+            )
+            assert.equal(first, "empty")
+            assert.equal(player.queue.current, null)
+            assert.equal(searches, 0)
+            player.queue.current = meta
+            const second = await ensureCurrentPlayable(
+                () => player,
+                "g-preflight-block",
+                configWithFetch(companionOkFetch())
+            )
+            assert.equal(second, "empty")
+            assert.equal(player.queue.current, null)
+            assert.equal(searches, 0)
+            assert.deepEqual(requested, [uri, uri])
+        } finally {
+            globalThis.fetch = previousFetch
+        }
+    })
+
     it("defers Spotify catalog current when Lavalink YouTube search throws", async () => {
         const meta = queueMetadataTrackFromFields({
             title: "Worth it",

@@ -8,6 +8,7 @@ import {
     isBlockedUserMediaUrl,
     resolveUserMediaQueryForLavalink,
     searchTracksUseBlockedUserMedia,
+    UserMediaRedirectUnavailableError,
 } from "./userMediaUrl.js"
 import {
     companionPlaybackConfig,
@@ -170,7 +171,20 @@ async function hydrateNativeMetadataTrack(
     if (isBlockedLocalFilesystemMediaQuery(uri, { guildId: player.guildId })) {
         throw new Error(`cannot play blocked local filesystem path: ${uri}`)
     }
-    const pinned = await resolveUserMediaQueryForLavalink(uri)
+    let pinned: string | null
+    try {
+        // A thrown preflight is a blip. null is a hop isBlockedUserMediaUrl denied
+        // (or another confirmed refuse). Only the latter is a permanent "cannot play".
+        pinned = await resolveUserMediaQueryForLavalink(uri, undefined, { unavailable: "throw" })
+    } catch (err: unknown) {
+        if (err instanceof UserMediaRedirectUnavailableError) {
+            const message = err.message
+            throw new Error(`user-media redirect preflight unavailable for ${uri}: ${message}`, {
+                cause: err,
+            })
+        }
+        throw err
+    }
     if (pinned == null) {
         throw new Error(`cannot play blocked user-media URL: ${uri}`)
     }

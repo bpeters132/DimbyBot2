@@ -265,8 +265,11 @@ async function followUserMediaRedirects(
                 redirect: "manual",
                 signal: AbortSignal.timeout(8_000),
             })
-        } catch {
-            return null
+        } catch (err: unknown) {
+            // Timeout, abort, DNS, and connection reset are not a confirmed private hop.
+            // Callers that must retry (playback prepare) opt in; everyone else still fails closed.
+            const message = err instanceof Error ? err.message : String(err)
+            throw new UserMediaRedirectUnavailableError(message)
         }
         try {
             if (!isUserMediaRedirectStatus(res.status)) return current
@@ -289,21 +292,46 @@ async function followUserMediaRedirects(
 }
 
 /**
+ * Preflight did not finish (timeout, abort, DNS, connection reset).
+ * This is not a hop {@link isBlockedUserMediaUrl} denied.
+ */
+export class UserMediaRedirectUnavailableError extends Error {
+    constructor(message: string) {
+        super(message)
+        this.name = "UserMediaRedirectUnavailableError"
+    }
+}
+
+/**
  * Query Lavalink should load for this user string.
  * Non-HTTP text is returned trimmed, with no network I/O.
  * HTTP(S) / `icy://` (including one peeled `link:` / `yt:` / `local:` prefix) is followed
- * manually. Returns null when any hop is private, non-HTTP, a loop, or the hop limit.
+ * manually. Returns null when any hop is private, non-HTTP, a loop, or the hop limit,
+ * and by default also when the preflight request fails.
  * The returned URL is the last hop so Lavalink does not request the redirecting URL.
+ * `unavailable: "throw"` surfaces {@link UserMediaRedirectUnavailableError} instead of null
+ * so a playback retry can tell a blip from a confirmed deny.
  */
 export async function resolveUserMediaQueryForLavalink(
     query: string,
-    fetchImpl: UserMediaRedirectFetch = defaultUserMediaRedirectFetch
+    fetchImpl: UserMediaRedirectFetch = defaultUserMediaRedirectFetch,
+    options?: { unavailable?: "null" | "throw" }
 ): Promise<string | null> {
     const candidates = userMediaHttpCandidates(query)
     if (candidates.length === 0) return query.trim()
     let resolved: string | null = null
     for (const start of candidates) {
-        resolved = await followUserMediaRedirects(start, fetchImpl)
+        try {
+            resolved = await followUserMediaRedirects(start, fetchImpl)
+        } catch (err: unknown) {
+            if (
+                err instanceof UserMediaRedirectUnavailableError &&
+                options?.unavailable !== "throw"
+            ) {
+                return null
+            }
+            throw err
+        }
         if (resolved == null) return null
     }
     return resolved
