@@ -22,6 +22,42 @@ function filesystemQueryCandidates(query: string): string[] {
 }
 
 /**
+ * `http://`, `https://`, and lavaplayer `icy://` are fetched as URLs. A `..` segment in
+ * those paths is URL normalization, not a Java `File` open of the downloads volume.
+ * `file:` and `uri:` are not web schemes and stay subject to the parent-segment check.
+ */
+function isWebMediaUrl(candidate: string): boolean {
+    return /^(?:https?|icy):\/\//i.test(candidate)
+}
+
+/**
+ * One `decodeURIComponent` pass so a `%2e%2e` segment is rejected here.
+ * Invalid escapes stay as written. Java `File` does not percent-decode the identifier
+ * lavalink-client sends (`%` is encoded as `%25`), so this is fail-closed, not a second decode.
+ */
+function decodePathSegmentSource(candidate: string): string {
+    if (!/%[0-9A-Fa-f]{2}/.test(candidate)) return candidate
+    try {
+        return decodeURIComponent(candidate)
+    } catch {
+        return candidate
+    }
+}
+
+/**
+ * Java `File` resolves a `..` segment anywhere in a relative identifier
+ * (`notdownloads/../downloads/other_guild.wav` is the shared volume).
+ * A leading `../` check does not see that form. Song titles such as "AC/DC" have no such segment.
+ * Web URLs are excluded; see {@link isWebMediaUrl}.
+ */
+function hasParentPathSegment(candidate: string): boolean {
+    if (isWebMediaUrl(candidate)) return false
+    return decodePathSegmentSource(candidate)
+        .split(/[/\\]/)
+        .some((part) => part === "..")
+}
+
+/**
  * True when `query` looks like a host filesystem path that Lavalink would open.
  * `local:` sends the remainder as a `/loadtracks` identifier with no search prefix.
  * `link:` / `uri:` send the remainder as a raw identifier (a path is then loaded locally).
@@ -43,6 +79,7 @@ export function looksLikeLocalFilesystemMediaQuery(query: string): boolean {
         ) {
             return true
         }
+        if (hasParentPathSegment(candidate)) return true
         if (candidate.startsWith("~/")) return true
         // Compose mounts the shared volume at `/app/downloads`; relative to Lavalink cwd.
         if (/^downloads[/\\]/i.test(candidate)) return true
@@ -76,6 +113,7 @@ export function localFilesystemPathFromQuery(query: string): string | null {
             candidate.startsWith(".\\") ||
             candidate.startsWith("..\\") ||
             candidate.startsWith("~/") ||
+            hasParentPathSegment(candidate) ||
             /^downloads[/\\]/i.test(candidate)
         ) {
             return candidate
