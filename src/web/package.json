@@ -15,7 +15,7 @@
         "@prisma/adapter-pg": "^7.10.1",
         "@prisma/client": "^7.10.1",
         "@radix-ui/react-slot": "^1.2.3",
-        "better-auth": "1.7.7",
+        "better-auth": "1.7.30",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "lavalink-client": "^2.9.9",

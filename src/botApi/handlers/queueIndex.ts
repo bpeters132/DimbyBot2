@@ -15,7 +15,7 @@ import { mapQueueIndexLockFailure } from "../queueIndexLockFailure.js"
 import type { Track, UnresolvedTrack } from "lavalink-client"
 
 /**
- * `Queue.splice` is typed as `any`. Amount 1 returns the track itself, not a one-element array.
+ * Amount 1 may return the track itself or a one-element array.
  */
 function trackRemovedBySplice(removed: unknown): Track | UnresolvedTrack | undefined {
     const value = firstSpliceValue(removed)
