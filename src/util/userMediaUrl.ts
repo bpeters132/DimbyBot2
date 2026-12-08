@@ -1,7 +1,7 @@
-import http from "node:http"
-import https from "node:https"
 import { lookup as dnsLookup } from "node:dns/promises"
 import { BlockList, isIP, type LookupFunction } from "node:net"
+import type { RequestOptions } from "node:https"
+import { Agent } from "undici"
 
 /** User-facing copy when a User media URL targets a private or Docker-internal host. */
 export const USER_MEDIA_URL_BLOCKED = "That URL isn't allowed."
@@ -329,10 +329,7 @@ export function userMediaPinnedLookup(address: string): LookupFunction {
 }
 
 /** Request options for one preflight hop. Connection target is the pinned address. */
-export function userMediaHopRequestOptions(
-    target: URL,
-    pinnedAddress: string
-): https.RequestOptions {
+export function userMediaHopRequestOptions(target: URL, pinnedAddress: string): RequestOptions {
     const pinned = checkedPublicAddress(pinnedAddress)
     if (pinned == null) {
         throw new Error("refusing non-public user-media address")
@@ -415,46 +412,38 @@ async function defaultUserMediaRedirectFetch(
     init: { redirect: "manual"; signal: AbortSignal; pinnedAddress: string }
 ): Promise<UserMediaRedirectResponse> {
     const target = new URL(url)
-    const options = userMediaHopRequestOptions(target, init.pinnedAddress)
-    const secure = target.protocol === "https:"
-    const lib = secure ? https : http
-    return await new Promise((resolve, reject) => {
-        if (init.signal.aborted) {
-            const reason = init.signal.reason
-            reject(reason instanceof Error ? reason : new Error("aborted"))
-            return
-        }
-        const req = lib.request(options, (res) => {
-            const cancel = () => {
-                res.destroy()
-            }
-            resolve({
-                status: res.statusCode ?? 0,
-                headers: {
-                    get(name: string) {
-                        const value = res.headers[name.toLowerCase()]
-                        if (Array.isArray(value)) return value[0] ?? null
-                        return value ?? null
-                    },
-                },
-                cancel,
-            })
-            res.resume()
-        })
-        const onAbort = () => {
-            const reason = init.signal.reason
-            req.destroy(reason instanceof Error ? reason : new Error("aborted"))
-        }
-        init.signal.addEventListener("abort", onAbort, { once: true })
-        req.on("error", (err) => {
-            init.signal.removeEventListener("abort", onAbort)
-            reject(err)
-        })
-        req.on("timeout", () => {
-            req.destroy(new Error("user-media redirect preflight timed out"))
-        })
-        req.end()
+    const pinned = checkedPublicAddress(init.pinnedAddress)
+    if (pinned == null) {
+        throw new Error("refusing non-public user-media address")
+    }
+    const hostname = unbracketIp(target.hostname)
+    // Connect to the checked address. Host and TLS SNI stay the original name.
+    // global fetch is what tests replace; the dispatcher is what production uses.
+    const agent = new Agent({
+        connect: {
+            servername: hostname,
+            lookup: userMediaPinnedLookup(pinned),
+        },
     })
+    try {
+        const requestInit = {
+            method: "GET" as const,
+            redirect: "manual" as const,
+            signal: init.signal,
+            // The installed `undici` Agent and the fetch `dispatcher` type are
+            // duplicate nominal copies (Node vs the Dashboard DOM lib).
+            dispatcher: agent,
+        }
+        const res = await fetch(url, requestInit as never)
+        await res.body?.cancel()
+        return {
+            status: res.status,
+            headers: res.headers,
+            cancel: () => undefined,
+        }
+    } finally {
+        await agent.close()
+    }
 }
 
 async function followUserMediaRedirects(

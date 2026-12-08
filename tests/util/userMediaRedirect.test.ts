@@ -53,10 +53,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
             called = true
             return { status: 200, headers: { get: () => null } }
         }
-        const resolved = await resolveWithPublicDns(
-            "never gonna give you up",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("never gonna give you up", fetchImpl)
         assert.equal(resolved, "never gonna give you up")
         assert.equal(called, false)
     })
@@ -65,10 +62,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
         const fetchImpl = redirectFetch({
             "https://cdn.example/a.mp3": { status: 200 },
         })
-        const resolved = await resolveWithPublicDns(
-            "https://cdn.example/a.mp3",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("https://cdn.example/a.mp3", fetchImpl)
         assert.equal(resolved, "https://cdn.example/a.mp3")
         assert.deepEqual(fetchImpl.requested, ["https://cdn.example/a.mp3"])
     })
@@ -81,10 +75,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
             },
             "https://cdn.example/a.mp3": { status: 200 },
         })
-        const resolved = await resolveWithPublicDns(
-            "https://evil.example/start",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("https://evil.example/start", fetchImpl)
         assert.equal(resolved, "https://cdn.example/a.mp3")
         assert.deepEqual(fetchImpl.requested, [
             "https://evil.example/start",
@@ -99,10 +90,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
                 location: "http://127.0.0.1/latest/meta-data/",
             },
         })
-        const resolved = await resolveWithPublicDns(
-            "https://evil.example/start",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("https://evil.example/start", fetchImpl)
         assert.equal(resolved, null)
         assert.deepEqual(fetchImpl.requested, ["https://evil.example/start"])
     })
@@ -114,10 +102,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
                 location: "http://postgres-db:5432/",
             },
         })
-        const resolved = await resolveWithPublicDns(
-            "link:http://evil.example/audio",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("link:http://evil.example/audio", fetchImpl)
         assert.equal(resolved, null)
         assert.deepEqual(fetchImpl.requested, ["http://evil.example/audio"])
     })
@@ -129,10 +114,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
                 location: "//169.254.169.254/latest/meta-data/",
             },
         })
-        const resolved = await resolveWithPublicDns(
-            "https://evil.example/start",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("https://evil.example/start", fetchImpl)
         assert.equal(resolved, null)
         assert.deepEqual(fetchImpl.requested, ["https://evil.example/start"])
     })
@@ -141,10 +123,7 @@ describe("resolveUserMediaQueryForLavalink", () => {
         const fetchImpl: UserMediaRedirectFetch = async () => {
             throw new Error("network down")
         }
-        const resolved = await resolveWithPublicDns(
-            "https://cdn.example/a.mp3",
-            fetchImpl
-        )
+        const resolved = await resolveWithPublicDns("https://cdn.example/a.mp3", fetchImpl)
         assert.equal(resolved, null)
     })
 })
