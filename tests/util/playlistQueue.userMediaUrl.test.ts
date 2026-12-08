@@ -8,6 +8,7 @@ import {
 import { USER_LOCAL_FILE_QUERY_BLOCKED } from "../../src/util/localFilesystemMediaQuery.js"
 import {
     setUserMediaAddressLookupForTests,
+    setUserMediaRedirectFetchForTests,
     USER_MEDIA_URL_BLOCKED,
 } from "../../src/util/userMediaUrl.js"
 
@@ -119,8 +120,10 @@ describe("searchTracksForPlaylist user-media deny", () => {
     it("still searches public catalog URLs", async () => {
         const searched: string[] = []
         const player = mockPlayer(searched)
-        const previousFetch = globalThis.fetch
-        globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaRedirectFetchForTests(async () => ({
+            status: 200,
+            headers: { get: () => null },
+        }))
         setUserMediaAddressLookupForTests(async () => ["1.1.1.1"])
         try {
             const result = await searchTracksForPlaylist(
@@ -132,7 +135,7 @@ describe("searchTracksForPlaylist user-media deny", () => {
             assert.deepEqual(searched, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
         } finally {
             setUserMediaAddressLookupForTests(null)
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         }
     })
 })

@@ -23,7 +23,10 @@ import {
     retryCompanionPlaybackOnce,
 } from "../../src/util/youtubePlaybackWindow.js"
 import { isCompanionResolvedTrack } from "../../src/util/youtubeCompanionPlayback.js"
-import { setUserMediaAddressLookupForTests } from "../../src/util/userMediaUrl.js"
+import {
+    setUserMediaAddressLookupForTests,
+    setUserMediaRedirectFetchForTests,
+} from "../../src/util/userMediaUrl.js"
 
 const publicMediaLookup = async () => ["1.1.1.1"]
 
@@ -328,8 +331,10 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         assert.ok(meta)
         assert.equal(isYoutubePlaybackReady(meta), false)
         const player = mockWindowPlayer("g-http-meta", [], meta)
-        const previousFetch = globalThis.fetch
-        globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaRedirectFetchForTests(async () => ({
+            status: 200,
+            headers: { get: () => null },
+        }))
         setUserMediaAddressLookupForTests(publicMediaLookup)
         try {
             const result = await ensureCurrentPlayable(
@@ -345,7 +350,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.equal(current.requester, "user-restore")
         } finally {
             setUserMediaAddressLookupForTests(null)
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         }
     })
 
@@ -359,8 +364,10 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         assert.ok(meta)
         const player = mockWindowPlayer("g-http-miss", [], meta)
         player.search = async () => ({ tracks: [] }) as never
-        const previousFetch = globalThis.fetch
-        globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaRedirectFetchForTests(async () => ({
+            status: 200,
+            headers: { get: () => null },
+        }))
         setUserMediaAddressLookupForTests(publicMediaLookup)
         try {
             const result = await ensureCurrentPlayable(
@@ -372,7 +379,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.equal(player.queue.current, null)
         } finally {
             setUserMediaAddressLookupForTests(null)
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         }
     })
 
@@ -405,18 +412,17 @@ describe("ensureCurrentPlayable + prefetch window", () => {
                 ],
             } as never
         }
-        const previousFetch = globalThis.fetch
         setUserMediaAddressLookupForTests(publicMediaLookup)
         let attempts = 0
-        globalThis.fetch = (async () => {
+        setUserMediaRedirectFetchForTests(async () => {
             attempts += 1
             if (attempts === 1) {
                 const err = new Error("The operation was aborted due to timeout")
                 err.name = "TimeoutError"
                 throw err
             }
-            return new Response(null, { status: 200 })
-        }) as typeof fetch
+            return { status: 200, headers: { get: () => null } }
+        })
         try {
             const first = await ensureCurrentPlayable(
                 () => player,
@@ -437,7 +443,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.equal((player.queue.current as Track).encoded, "enc-after-retry")
         } finally {
             setUserMediaAddressLookupForTests(null)
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         }
     })
 
@@ -457,21 +463,18 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             searches += 1
             return { tracks: [] } as never
         }
-        const previousFetch = globalThis.fetch
         setUserMediaAddressLookupForTests(publicMediaLookup)
-        globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
-            const url =
-                typeof input === "string"
-                    ? input
-                    : input instanceof URL
-                      ? input.toString()
-                      : input.url
+        setUserMediaRedirectFetchForTests(async (url) => {
             requested.push(url)
-            return new Response(null, {
+            return {
                 status: 302,
-                headers: { location: "http://127.0.0.1/secret" },
-            })
-        }) as typeof fetch
+                headers: {
+                    get(name: string) {
+                        return name.toLowerCase() === "location" ? "http://127.0.0.1/secret" : null
+                    },
+                },
+            }
+        })
         try {
             const first = await ensureCurrentPlayable(
                 () => player,
@@ -493,7 +496,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.deepEqual(requested, [uri, uri])
         } finally {
             setUserMediaAddressLookupForTests(null)
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         }
     })
 

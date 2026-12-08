@@ -5,7 +5,10 @@ import {
     PLAYLIST_SEARCH_TRANSIENT_ERROR,
     searchTracksForPlaylist,
 } from "../../src/util/playlistQueue.js"
-import { setUserMediaAddressLookupForTests } from "../../src/util/userMediaUrl.js"
+import {
+    setUserMediaAddressLookupForTests,
+    setUserMediaRedirectFetchForTests,
+} from "../../src/util/userMediaUrl.js"
 
 function resolvedTrack(opts: {
     title: string
@@ -39,14 +42,16 @@ function mockPlayer(searchImpl: (...args: unknown[]) => Promise<unknown>): Playe
 }
 
 describe("searchTracksForPlaylist", () => {
-    const previousFetch = globalThis.fetch
     before(() => {
-        globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaRedirectFetchForTests(async () => ({
+            status: 200,
+            headers: { get: () => null },
+        }))
         setUserMediaAddressLookupForTests(async () => ["1.1.1.1"])
     })
     after(() => {
         setUserMediaAddressLookupForTests(null)
-        globalThis.fetch = previousFetch
+        setUserMediaRedirectFetchForTests(null)
     })
 
     it("rejects blank queries without calling Lavalink", async () => {

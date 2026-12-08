@@ -9,7 +9,10 @@ import {
     type FakeInteractionInput,
 } from "../../test-support/commandFakes.js"
 import playNext from "../../../src/commands/music/PlayNext.js"
-import { setUserMediaAddressLookupForTests } from "../../../src/util/userMediaUrl.js"
+import {
+    setUserMediaAddressLookupForTests,
+    setUserMediaRedirectFetchForTests,
+} from "../../../src/util/userMediaUrl.js"
 
 const publicMediaLookup = async () => ["1.1.1.1"]
 
@@ -204,11 +207,10 @@ describe("playnext replies", () => {
     it("searches a non-URL query without a redirect preflight", async () => {
         const queries: string[] = []
         let fetched = false
-        const previousFetch = globalThis.fetch
-        globalThis.fetch = (async () => {
+        setUserMediaRedirectFetchForTests(async () => {
             fetched = true
-            return new Response(null, { status: 200 })
-        }) as typeof fetch
+            return { status: 200, headers: { get: () => null } }
+        })
         const player = searchablePlayer(async (query: string) => {
             queries.push(query)
             return trackResult()
@@ -229,7 +231,7 @@ describe("playnext replies", () => {
                 "Added [Song](https://example.com/song) to the top of the queue.",
             ])
         } finally {
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         }
     })
 
@@ -347,36 +349,33 @@ function trackWithUri(uri: string, title = "Song") {
     }
 }
 
-function userMediaFetchUrl(input: Parameters<typeof fetch>[0]): string {
-    if (typeof input === "string") return input
-    if (input instanceof URL) return input.toString()
-    return input.url
-}
-
 function installUserMediaFetch(routes: Record<string, { status: number; location?: string }>): {
     requested: string[]
     restore: () => void
 } {
     const requested: string[] = []
-    const previousFetch = globalThis.fetch
     setUserMediaAddressLookupForTests(publicMediaLookup)
-    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
-        const url = userMediaFetchUrl(input)
+    setUserMediaRedirectFetchForTests(async (url) => {
         requested.push(url)
         const route = routes[url]
         if (!route) {
             throw new Error(`unexpected fetch ${url}`)
         }
-        return new Response(null, {
+        return {
             status: route.status,
-            headers: route.location ? { location: route.location } : undefined,
-        })
-    }) as typeof fetch
+            headers: {
+                get(name: string) {
+                    if (route.location && name.toLowerCase() === "location") return route.location
+                    return null
+                },
+            },
+        }
+    })
     return {
         requested,
         restore() {
             setUserMediaAddressLookupForTests(null)
-            globalThis.fetch = previousFetch
+            setUserMediaRedirectFetchForTests(null)
         },
     }
 }
