@@ -156,7 +156,8 @@ describe("queue clear vs reorder under guild lock", () => {
 
         const reorderP = withGuildPlayerQueueLock(guildId, async () => {
             events.push("reorder-remove")
-            const [track] = await player.queue.splice(0, 1)
+            const removed = await player.queue.splice(0, 1)
+            const track = Array.isArray(removed) ? removed[0] : removed
             await reorderGate
             await player.queue.splice(player.queue.tracks.length, 0, track!)
             events.push("reorder-insert")
