@@ -1,3 +1,8 @@
+import http from "node:http"
+import https from "node:https"
+import { lookup as dnsLookup } from "node:dns/promises"
+import { BlockList, isIP, type LookupFunction } from "node:net"
+
 /** User-facing copy when a User media URL targets a private or Docker-internal host. */
 export const USER_MEDIA_URL_BLOCKED = "That URL isn't allowed."
 
@@ -188,6 +193,386 @@ export function isBlockedUserMediaUrl(query: string): boolean {
         } catch {
             return true
         }
+    }
+    return false
+}
+
+/**
+ * Lavaplayer's HTTP source does not follow redirects inside the HTTP client
+ * (`NoRedirectsStrategy`). It returns the `Location` as a new `AudioReference`,
+ * and `DefaultAudioPlayerManager` loads that URL (up to 5 hops) with no callback
+ * into this deny. A public URL can 302 to `http://127.0.0.1`, `http://postgres-db:5432`,
+ * or link-local IMDS after {@link isBlockedUserMediaUrl} already allowed the first hop.
+ * Match that hop limit here and hand Lavalink only a URL that did not redirect.
+ */
+const MAX_USER_MEDIA_REDIRECTS = 5
+
+export type UserMediaRedirectResponse = {
+    status: number
+    headers: { get(name: string): string | null }
+    /** Drop the body so a preflight does not download the media. */
+    cancel?: () => Promise<void> | void
+}
+
+export type UserMediaRedirectFetch = (
+    url: string,
+    init: { redirect: "manual"; signal: AbortSignal; pinnedAddress: string }
+) => Promise<UserMediaRedirectResponse>
+
+function userMediaHttpCandidates(query: string): string[] {
+    const trimmed = query.trim()
+    const candidates = [trimmed]
+    const unwrappedPrefix = unwrapLavalinkSourcePrefix(trimmed)
+    if (unwrappedPrefix != null) candidates.push(unwrappedPrefix.trim())
+    const unwrappedLink = unwrapDirectLinkSourcePrefix(trimmed)
+    if (unwrappedLink !== trimmed) candidates.push(unwrappedLink.trim())
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const candidate of candidates) {
+        if (!isHttpUrlQuery(candidate)) continue
+        const httpUrl = rewriteIcySchemeToHttp(candidate)
+        if (seen.has(httpUrl)) continue
+        seen.add(httpUrl)
+        out.push(httpUrl)
+    }
+    return out
+}
+
+function isUserMediaRedirectStatus(status: number): boolean {
+    return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+}
+
+/** Addresses the preflight must not connect to. Includes ranges the hostname denylist omits. */
+const NON_PUBLIC_IPS = new BlockList()
+NON_PUBLIC_IPS.addSubnet("0.0.0.0", 8, "ipv4")
+NON_PUBLIC_IPS.addSubnet("10.0.0.0", 8, "ipv4")
+NON_PUBLIC_IPS.addSubnet("100.64.0.0", 10, "ipv4")
+NON_PUBLIC_IPS.addSubnet("127.0.0.0", 8, "ipv4")
+NON_PUBLIC_IPS.addSubnet("169.254.0.0", 16, "ipv4")
+NON_PUBLIC_IPS.addSubnet("172.16.0.0", 12, "ipv4")
+NON_PUBLIC_IPS.addSubnet("192.0.0.0", 24, "ipv4")
+NON_PUBLIC_IPS.addSubnet("192.0.2.0", 24, "ipv4")
+NON_PUBLIC_IPS.addSubnet("192.168.0.0", 16, "ipv4")
+NON_PUBLIC_IPS.addSubnet("198.18.0.0", 15, "ipv4")
+NON_PUBLIC_IPS.addSubnet("198.51.100.0", 24, "ipv4")
+NON_PUBLIC_IPS.addSubnet("203.0.113.0", 24, "ipv4")
+NON_PUBLIC_IPS.addSubnet("224.0.0.0", 4, "ipv4")
+NON_PUBLIC_IPS.addSubnet("240.0.0.0", 4, "ipv4")
+NON_PUBLIC_IPS.addAddress("255.255.255.255", "ipv4")
+NON_PUBLIC_IPS.addAddress("::", "ipv6")
+NON_PUBLIC_IPS.addAddress("::1", "ipv6")
+NON_PUBLIC_IPS.addSubnet("fc00::", 7, "ipv6")
+NON_PUBLIC_IPS.addSubnet("fe80::", 10, "ipv6")
+NON_PUBLIC_IPS.addSubnet("fec0::", 10, "ipv6")
+NON_PUBLIC_IPS.addSubnet("ff00::", 8, "ipv6")
+NON_PUBLIC_IPS.addSubnet("2001:db8::", 32, "ipv6")
+
+function unbracketIp(address: string): string {
+    const trimmed = address.trim()
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) return trimmed.slice(1, -1)
+    return trimmed
+}
+
+/**
+ * True for private, loopback, link-local, CGNAT, unspecified, multicast, documentation,
+ * ULA, and IPv4-mapped forms of those IPv4 ranges. Public addresses are false.
+ */
+export function isNonPublicIpAddress(address: string): boolean {
+    const bare = unbracketIp(address)
+    const family = isIP(bare)
+    if (family === 0) return true
+    if (family === 6) {
+        const mapped = mappedIpv4FromV6(bare)
+        if (mapped != null) return isNonPublicIpAddress(mapped)
+    }
+    return NON_PUBLIC_IPS.check(bare, family === 4 ? "ipv4" : "ipv6")
+}
+
+/** Canonical public address, or null when the address is missing or non-public. */
+export function checkedPublicAddress(address: string): string | null {
+    const bare = unbracketIp(address)
+    const family = isIP(bare)
+    if (family === 4) {
+        const parts = bare.split(".")
+        if (parts.length !== 4) return null
+        const rebuilt = parts.map((part) => String(Number(part))).join(".")
+        if (isIP(rebuilt) !== 4 || isNonPublicIpAddress(rebuilt)) return null
+        return rebuilt
+    }
+    if (family === 6) {
+        let rebuilt: string
+        try {
+            rebuilt = unbracketIp(new URL(`http://[${bare}]/`).hostname)
+        } catch {
+            return null
+        }
+        if (isIP(rebuilt) !== 6 || isNonPublicIpAddress(rebuilt)) return null
+        return rebuilt
+    }
+    return null
+}
+
+/**
+ * DNS callback that returns only `address`. Node calls this instead of resolving
+ * the request hostname again, so the socket uses the address the preflight checked.
+ */
+export function userMediaPinnedLookup(address: string): LookupFunction {
+    const pinned = checkedPublicAddress(address)
+    const family = pinned != null && isIP(pinned) === 6 ? 6 : 4
+    return (_hostname, _options, callback) => {
+        if (pinned == null) {
+            callback(new Error("refusing non-public user-media address"), "", 4)
+            return
+        }
+        callback(null, pinned, family)
+    }
+}
+
+/** Request options for one preflight hop. Connection target is the pinned address. */
+export function userMediaHopRequestOptions(
+    target: URL,
+    pinnedAddress: string
+): https.RequestOptions {
+    const pinned = checkedPublicAddress(pinnedAddress)
+    if (pinned == null) {
+        throw new Error("refusing non-public user-media address")
+    }
+    const hostname = unbracketIp(target.hostname)
+    const secure = target.protocol === "https:"
+    const port = target.port !== "" ? Number(target.port) : secure ? 443 : 80
+    return {
+        protocol: target.protocol,
+        hostname,
+        servername: hostname,
+        port,
+        path: `${target.pathname}${target.search}`,
+        method: "GET",
+        lookup: userMediaPinnedLookup(pinned),
+        headers: { host: target.host },
+        timeout: 8_000,
+    }
+}
+
+export type UserMediaAddressLookup = (hostname: string) => Promise<readonly string[]>
+
+async function defaultUserMediaAddressLookup(hostname: string): Promise<readonly string[]> {
+    try {
+        const records = await dnsLookup(hostname, { all: true, verbatim: true })
+        return records.map((record) => record.address)
+    } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err)
+        throw new UserMediaRedirectUnavailableError(message)
+    }
+}
+
+let addressLookupOverride: UserMediaAddressLookup | null = null
+let redirectFetchOverride: UserMediaRedirectFetch | null = null
+
+/** Tests substitute DNS without touching production callers. Pass null to restore. */
+export function setUserMediaAddressLookupForTests(lookup: UserMediaAddressLookup | null): void {
+    addressLookupOverride = lookup
+}
+
+/** Tests substitute the hop request without opening a socket. Pass null to restore. */
+export function setUserMediaRedirectFetchForTests(fetchImpl: UserMediaRedirectFetch | null): void {
+    redirectFetchOverride = fetchImpl
+}
+
+function activeAddressLookup(explicit?: UserMediaAddressLookup): UserMediaAddressLookup {
+    return explicit ?? addressLookupOverride ?? defaultUserMediaAddressLookup
+}
+
+async function publicAddressForHop(
+    urlString: string,
+    lookupFn: UserMediaAddressLookup
+): Promise<string | null> {
+    let hostname: string
+    try {
+        hostname = unbracketIp(new URL(urlString).hostname)
+    } catch {
+        return null
+    }
+    let addresses: readonly string[]
+    if (isIP(hostname) !== 0) {
+        addresses = [hostname]
+    } else {
+        try {
+            addresses = await lookupFn(hostname)
+        } catch (err: unknown) {
+            if (err instanceof UserMediaRedirectUnavailableError) throw err
+            const message = err instanceof Error ? err.message : String(err)
+            throw new UserMediaRedirectUnavailableError(message)
+        }
+    }
+    if (addresses.length === 0) {
+        throw new UserMediaRedirectUnavailableError(`no addresses for ${hostname}`)
+    }
+    let chosen: string | null = null
+    for (const address of addresses) {
+        const checked = checkedPublicAddress(address)
+        if (checked == null) return null
+        if (chosen == null) chosen = checked
+    }
+    return chosen
+}
+
+async function defaultUserMediaRedirectFetch(
+    url: string,
+    init: { redirect: "manual"; signal: AbortSignal; pinnedAddress: string }
+): Promise<UserMediaRedirectResponse> {
+    const target = new URL(url)
+    const options = userMediaHopRequestOptions(target, init.pinnedAddress)
+    const secure = target.protocol === "https:"
+    return await new Promise((resolve, reject) => {
+        if (init.signal.aborted) {
+            const reason: unknown = init.signal.reason as unknown
+            reject(reason instanceof Error ? reason : new Error("aborted"))
+            return
+        }
+        const onResponse = (res: http.IncomingMessage) => {
+            const cancel = () => {
+                res.destroy()
+            }
+            resolve({
+                status: res.statusCode ?? 0,
+                headers: {
+                    get(name: string) {
+                        const value = res.headers[name.toLowerCase()]
+                        if (Array.isArray(value)) return value[0] ?? null
+                        return value ?? null
+                    },
+                },
+                cancel,
+            })
+            res.resume()
+        }
+        const req = secure ? https.request(options, onResponse) : http.request(options, onResponse)
+        const onAbort = () => {
+            const reason: unknown = init.signal.reason as unknown
+            req.destroy(reason instanceof Error ? reason : new Error("aborted"))
+        }
+        init.signal.addEventListener("abort", onAbort, { once: true })
+        req.on("error", (err) => {
+            init.signal.removeEventListener("abort", onAbort)
+            reject(err)
+        })
+        req.on("timeout", () => {
+            req.destroy(new Error("user-media redirect preflight timed out"))
+        })
+        req.end()
+    })
+}
+
+async function followUserMediaRedirects(
+    start: string,
+    fetchImpl: UserMediaRedirectFetch,
+    lookupFn: UserMediaAddressLookup
+): Promise<string | null> {
+    let current = start
+    const seen = new Set<string>()
+    for (let hop = 0; hop <= MAX_USER_MEDIA_REDIRECTS; hop++) {
+        if (isBlockedUserMediaUrl(current)) return null
+        if (seen.has(current)) return null
+        seen.add(current)
+        const pinnedAddress = await publicAddressForHop(current, lookupFn)
+        if (pinnedAddress == null) return null
+        let res: UserMediaRedirectResponse
+        try {
+            res = await fetchImpl(current, {
+                redirect: "manual",
+                signal: AbortSignal.timeout(8_000),
+                pinnedAddress,
+            })
+        } catch (err: unknown) {
+            // Timeout, abort, DNS, and connection reset are not a confirmed private hop.
+            // Callers that must retry (playback prepare) opt in; everyone else still fails closed.
+            const message = err instanceof Error ? err.message : String(err)
+            throw new UserMediaRedirectUnavailableError(message)
+        }
+        try {
+            if (!isUserMediaRedirectStatus(res.status)) return current
+            if (hop === MAX_USER_MEDIA_REDIRECTS) return null
+            const location = res.headers.get("location")?.trim()
+            if (!location) return null
+            let next: string
+            try {
+                next = new URL(location, current).toString()
+            } catch {
+                return null
+            }
+            if (!isHttpUrlQuery(next)) return null
+            current = rewriteIcySchemeToHttp(next)
+        } finally {
+            await res.cancel?.()
+        }
+    }
+    return null
+}
+
+/**
+ * Preflight did not finish (timeout, abort, DNS, connection reset).
+ * This is not a hop {@link isBlockedUserMediaUrl} denied.
+ */
+export class UserMediaRedirectUnavailableError extends Error {
+    constructor(message: string) {
+        super(message)
+        this.name = "UserMediaRedirectUnavailableError"
+    }
+}
+
+/**
+ * Query Lavalink should load for this user string.
+ * Non-HTTP text is returned trimmed, with no network I/O.
+ * HTTP(S) / `icy://` (including one peeled `link:` / `yt:` / `local:` prefix) is followed
+ * manually. Returns null when any hop is private, non-HTTP, a loop, or the hop limit,
+ * and by default also when the preflight request fails.
+ * The returned URL is the last hop so Lavalink does not request the redirecting URL.
+ * `unavailable: "throw"` surfaces {@link UserMediaRedirectUnavailableError} instead of null
+ * so a playback retry can tell a blip from a confirmed deny.
+ * Each HTTP hop is resolved (every A/AAAA record). A non-public address is null.
+ * The preflight connects only through {@link userMediaPinnedLookup} for the checked address.
+ */
+export async function resolveUserMediaQueryForLavalink(
+    query: string,
+    fetchImpl: UserMediaRedirectFetch = defaultUserMediaRedirectFetch,
+    options?: { unavailable?: "null" | "throw"; lookup?: UserMediaAddressLookup }
+): Promise<string | null> {
+    const candidates = userMediaHttpCandidates(query)
+    if (candidates.length === 0) return query.trim()
+    const lookupFn = activeAddressLookup(options?.lookup)
+    const hopFetch = redirectFetchOverride ?? fetchImpl
+    let resolved: string | null = null
+    for (const start of candidates) {
+        try {
+            resolved = await followUserMediaRedirects(start, hopFetch, lookupFn)
+        } catch (err: unknown) {
+            if (
+                err instanceof UserMediaRedirectUnavailableError &&
+                options?.unavailable !== "throw"
+            ) {
+                return null
+            }
+            throw err
+        }
+        if (resolved == null) return null
+    }
+    return resolved
+}
+
+type UserMediaTrackRef = {
+    info?: { uri?: string | null; identifier?: string | null } | null
+}
+
+/** True when a Lavalink track URI or HTTP identifier points at a denied host. */
+export function searchTracksUseBlockedUserMedia(
+    tracks: readonly UserMediaTrackRef[] | null | undefined
+): boolean {
+    if (!tracks) return false
+    for (const track of tracks) {
+        const uri = track.info?.uri?.trim() ?? ""
+        const identifier = track.info?.identifier?.trim() ?? ""
+        if (uri && isBlockedUserMediaUrl(uri)) return true
+        if (identifier && identifier !== uri && isBlockedUserMediaUrl(identifier)) return true
     }
     return false
 }

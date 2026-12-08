@@ -9,6 +9,12 @@ import {
     type FakeInteractionInput,
 } from "../../test-support/commandFakes.js"
 import playNext from "../../../src/commands/music/PlayNext.js"
+import {
+    setUserMediaAddressLookupForTests,
+    setUserMediaRedirectFetchForTests,
+} from "../../../src/util/userMediaUrl.js"
+
+const publicMediaLookup = async () => ["1.1.1.1"]
 
 setPlayerSessionPersistenceDbForTests({
     upsertPlayerSession: async () => undefined,
@@ -43,7 +49,10 @@ function sampleTrack() {
     }
 }
 
-function searchablePlayer(search: () => Promise<unknown>, opts: { playing?: boolean } = {}) {
+function searchablePlayer(
+    search: (query: string) => Promise<unknown>,
+    opts: { playing?: boolean } = {}
+) {
     return {
         guildId: "guild-1",
         voiceChannelId: "voice-1",
@@ -194,4 +203,179 @@ describe("playnext replies", () => {
             "Added [Song](https://example.com/song) to the top of the queue.",
         ])
     })
+
+    it("searches a non-URL query without a redirect preflight", async () => {
+        const queries: string[] = []
+        let fetched = false
+        setUserMediaRedirectFetchForTests(async () => {
+            fetched = true
+            return { status: 200, headers: { get: () => null } }
+        })
+        const player = searchablePlayer(async (query: string) => {
+            queries.push(query)
+            return trackResult()
+        })
+        try {
+            const calls = await executePlayNext(
+                {
+                    guild: botVoiceGuild("voice-1"),
+                    options: { query: "never gonna give you up" },
+                },
+                (client) => {
+                    putPlayer(client, player)
+                }
+            )
+            assert.equal(fetched, false)
+            assert.deepEqual(queries, ["never gonna give you up"])
+            assert.deepEqual(messageContents(calls), [
+                "Added [Song](https://example.com/song) to the top of the queue.",
+            ])
+        } finally {
+            setUserMediaRedirectFetchForTests(null)
+        }
+    })
+
+    it("refuses a public URL that redirects to a private host without searching", async () => {
+        const cases = [
+            {
+                start: "https://evil.example/loopback",
+                location: "http://127.0.0.1/latest/meta-data/",
+            },
+            {
+                start: "https://evil.example/docker",
+                location: "http://postgres-db:5432/",
+            },
+            {
+                start: "https://evil.example/imds",
+                location: "http://169.254.169.254/latest/meta-data/",
+            },
+        ]
+        for (const { start, location } of cases) {
+            const queries: string[] = []
+            const player = searchablePlayer(async (query: string) => {
+                queries.push(query)
+                return trackResult()
+            })
+            const fetchMock = installUserMediaFetch({
+                [start]: { status: 302, location },
+            })
+            try {
+                const calls = await executePlayNext(
+                    { guild: botVoiceGuild("voice-1"), options: { query: start } },
+                    (client) => {
+                        putPlayer(client, player)
+                    }
+                )
+                assert.deepEqual(queries, [], location)
+                assert.deepEqual(fetchMock.requested, [start])
+                assert.deepEqual(messageContents(calls), ["That URL isn't allowed."])
+            } finally {
+                fetchMock.restore()
+            }
+        }
+    })
+
+    it("searches the public URL a redirect resolves to", async () => {
+        const queries: string[] = []
+        const finalUrl = "https://cdn.example/a.mp3"
+        const player = searchablePlayer(async (query: string) => {
+            queries.push(query)
+            return trackResult("track", [trackWithUri(finalUrl)])
+        })
+        const fetchMock = installUserMediaFetch({
+            "https://evil.example/start": { status: 302, location: finalUrl },
+            [finalUrl]: { status: 200 },
+        })
+        try {
+            const calls = await executePlayNext(
+                {
+                    guild: botVoiceGuild("voice-1"),
+                    options: { query: "https://evil.example/start" },
+                },
+                (client) => {
+                    putPlayer(client, player)
+                }
+            )
+            assert.deepEqual(queries, [finalUrl])
+            assert.deepEqual(fetchMock.requested, ["https://evil.example/start", finalUrl])
+            assert.deepEqual(messageContents(calls), [
+                `Added [Song](${finalUrl}) to the top of the queue.`,
+            ])
+        } finally {
+            fetchMock.restore()
+        }
+    })
+
+    it("refuses a search result whose URI is a blocked user-media URL", async () => {
+        const queries: string[] = []
+        let added = false
+        const mediaUrl = "https://cdn.example/a.mp3"
+        const player = searchablePlayer(async (query: string) => {
+            queries.push(query)
+            return trackResult("track", [trackWithUri("http://127.0.0.1/secret.mp3", "Secret")])
+        })
+        player.queue.add = async () => {
+            added = true
+        }
+        const fetchMock = installUserMediaFetch({
+            [mediaUrl]: { status: 200 },
+        })
+        try {
+            const calls = await executePlayNext(
+                { guild: botVoiceGuild("voice-1"), options: { query: mediaUrl } },
+                (client) => {
+                    putPlayer(client, player)
+                }
+            )
+            assert.deepEqual(queries, [mediaUrl])
+            assert.equal(added, false)
+            assert.deepEqual(messageContents(calls), ["That URL isn't allowed."])
+        } finally {
+            fetchMock.restore()
+        }
+    })
 })
+
+function trackWithUri(uri: string, title = "Song") {
+    return {
+        encoded: "enc-song",
+        info: {
+            title,
+            uri,
+            author: "Artist",
+            sourceName: "http",
+            identifier: uri,
+        },
+    }
+}
+
+function installUserMediaFetch(routes: Record<string, { status: number; location?: string }>): {
+    requested: string[]
+    restore: () => void
+} {
+    const requested: string[] = []
+    setUserMediaAddressLookupForTests(publicMediaLookup)
+    setUserMediaRedirectFetchForTests(async (url) => {
+        requested.push(url)
+        const route = routes[url]
+        if (!route) {
+            throw new Error(`unexpected fetch ${url}`)
+        }
+        return {
+            status: route.status,
+            headers: {
+                get(name: string) {
+                    if (route.location && name.toLowerCase() === "location") return route.location
+                    return null
+                },
+            },
+        }
+    })
+    return {
+        requested,
+        restore() {
+            setUserMediaAddressLookupForTests(null)
+            setUserMediaRedirectFetchForTests(null)
+        },
+    }
+}

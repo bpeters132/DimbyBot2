@@ -8,7 +8,12 @@ import {
     isBlockedLocalFilesystemMediaQuery,
     USER_LOCAL_FILE_QUERY_BLOCKED,
 } from "../../util/localFilesystemMediaQuery.js"
-import { isBlockedUserMediaUrl, USER_MEDIA_URL_BLOCKED } from "../../util/userMediaUrl.js"
+import {
+    isBlockedUserMediaUrl,
+    resolveUserMediaQueryForLavalink,
+    searchTracksUseBlockedUserMedia,
+    USER_MEDIA_URL_BLOCKED,
+} from "../../util/userMediaUrl.js"
 import { isSameLivePlayer } from "../../util/livePlayerIdentity.js"
 
 export default {
@@ -70,6 +75,16 @@ export default {
 
         await interaction.deferReply({ ephemeral: true })
 
+        // Pin HTTP redirects before Lavalink, same as /play. Lavaplayer re-loads Location
+        // (up to 5 hops) and would otherwise fetch a private host the first-hop deny allowed.
+        // Fail closed with the same copy /play returns when a hop is blocked or preflight throws.
+        const pinnedQuery = await resolveUserMediaQueryForLavalink(query)
+        if (pinnedQuery == null) {
+            return interaction.editReply({
+                content: USER_MEDIA_URL_BLOCKED,
+            })
+        }
+
         // Hold a lifecycle reservation across search → enqueue so queueEnd/orphan idle
         // destroy cannot tear down the player mid-search (unlike /play, this path previously
         // had no reservation and could enqueue onto a destroyed Player after a false success).
@@ -83,11 +98,17 @@ export default {
 
             let res
             try {
-                res = await searchPlayer.search(query, { requester: interaction.user })
+                res = await searchPlayer.search(pinnedQuery, { requester: interaction.user })
             } catch (e: unknown) {
                 client.error("[PlayNextCmd] search failed:", e)
                 return interaction.editReply({
                     content: "Search failed. Try again in a moment.",
+                })
+            }
+
+            if (searchTracksUseBlockedUserMedia(res?.tracks)) {
+                return interaction.editReply({
+                    content: USER_MEDIA_URL_BLOCKED,
                 })
             }
 

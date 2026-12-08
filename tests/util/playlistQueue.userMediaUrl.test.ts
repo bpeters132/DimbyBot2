@@ -6,7 +6,11 @@ import {
     searchTracksForPlaylist,
 } from "../../src/util/playlistQueue.js"
 import { USER_LOCAL_FILE_QUERY_BLOCKED } from "../../src/util/localFilesystemMediaQuery.js"
-import { USER_MEDIA_URL_BLOCKED } from "../../src/util/userMediaUrl.js"
+import {
+    setUserMediaAddressLookupForTests,
+    setUserMediaRedirectFetchForTests,
+    USER_MEDIA_URL_BLOCKED,
+} from "../../src/util/userMediaUrl.js"
 
 function mockPlayer(searchUris: string[]): Player {
     return {
@@ -116,12 +120,22 @@ describe("searchTracksForPlaylist user-media deny", () => {
     it("still searches public catalog URLs", async () => {
         const searched: string[] = []
         const player = mockPlayer(searched)
-        const result = await searchTracksForPlaylist(
-            player,
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            { id: "user-1" }
-        )
-        assert.equal(result.ok, true)
-        assert.deepEqual(searched, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
+        setUserMediaRedirectFetchForTests(async () => ({
+            status: 200,
+            headers: { get: () => null },
+        }))
+        setUserMediaAddressLookupForTests(async () => ["1.1.1.1"])
+        try {
+            const result = await searchTracksForPlaylist(
+                player,
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                { id: "user-1" }
+            )
+            assert.equal(result.ok, true)
+            assert.deepEqual(searched, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
+        } finally {
+            setUserMediaAddressLookupForTests(null)
+            setUserMediaRedirectFetchForTests(null)
+        }
     })
 })

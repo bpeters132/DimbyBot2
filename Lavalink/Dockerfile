@@ -11,7 +11,8 @@ RUN apk add --no-cache \
     gcompat \
     dos2unix \
     curl \
-    eudev-libs
+    eudev-libs \
+    iptables
 
 # Pin Lavalink version for reproducible builds; override at build time, e.g.:
 #   docker build --build-arg LAVALINK_VERSION=4.2.1 -f Lavalink/Dockerfile Lavalink
@@ -21,11 +22,14 @@ RUN curl --fail -L "https://github.com/lavalink-devs/Lavalink/releases/download/
 # Copy startup and healthcheck scripts
 COPY entrypoint.sh entrypoint.sh
 COPY healthcheck.sh healthcheck.sh
+COPY block-private-egress.sh block-private-egress.sh
 # Ensure script has correct line endings (LF) and is executable
 # Ensure /tmp exists and has correct permissions
-RUN dos2unix entrypoint.sh healthcheck.sh \
+RUN dos2unix entrypoint.sh healthcheck.sh block-private-egress.sh \
     && chmod +x entrypoint.sh \
     && chmod +x healthcheck.sh \
+    && chmod +x block-private-egress.sh \
+    && adduser -D -H -u 65532 -s /sbin/nologin llhealth \
     && mkdir -p /tmp \
     && chmod 1777 /tmp
 

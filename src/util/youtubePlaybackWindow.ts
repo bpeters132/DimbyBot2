@@ -4,7 +4,12 @@ import { withGuildPlayerQueueLock } from "./guildPlayerQueueLock.js"
 import { isSameLivePlayer } from "./livePlayerIdentity.js"
 import { loggerFromPartial } from "./loggerFromPartial.js"
 import { isBlockedLocalFilesystemMediaQuery } from "./localFilesystemMediaQuery.js"
-import { isBlockedUserMediaUrl } from "./userMediaUrl.js"
+import {
+    isBlockedUserMediaUrl,
+    resolveUserMediaQueryForLavalink,
+    searchTracksUseBlockedUserMedia,
+    UserMediaRedirectUnavailableError,
+} from "./userMediaUrl.js"
 import {
     companionPlaybackConfig,
     COMPANION_RESOLVED_FLAG,
@@ -166,12 +171,32 @@ async function hydrateNativeMetadataTrack(
     if (isBlockedLocalFilesystemMediaQuery(uri, { guildId: player.guildId })) {
         throw new Error(`cannot play blocked local filesystem path: ${uri}`)
     }
+    let pinned: string | null
+    try {
+        // A thrown preflight is a blip. null is a hop isBlockedUserMediaUrl denied
+        // (or another confirmed refuse). Only the latter is a permanent "cannot play".
+        pinned = await resolveUserMediaQueryForLavalink(uri, undefined, { unavailable: "throw" })
+    } catch (err: unknown) {
+        if (err instanceof UserMediaRedirectUnavailableError) {
+            const message = err.message
+            throw new Error(`user-media redirect preflight unavailable for ${uri}: ${message}`, {
+                cause: err,
+            })
+        }
+        throw err
+    }
+    if (pinned == null) {
+        throw new Error(`cannot play blocked user-media URL: ${uri}`)
+    }
     let res: Awaited<ReturnType<Player["search"]>>
     try {
-        res = await player.search(uri, track.requester)
+        res = await player.search(pinned, track.requester)
     } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err)
         throw new Error(`Lavalink search failed for ${uri}: ${msg}`, { cause: err })
+    }
+    if (searchTracksUseBlockedUserMedia(res?.tracks)) {
+        throw new Error(`cannot play blocked user-media URL: ${uri}`)
     }
     const first = res?.tracks?.[0]
     const encoded =

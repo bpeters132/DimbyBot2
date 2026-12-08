@@ -22,7 +22,12 @@ import {
     isBlockedLocalFilesystemMediaQuery,
     USER_LOCAL_FILE_QUERY_BLOCKED,
 } from "../../util/localFilesystemMediaQuery.js"
-import { isBlockedUserMediaUrl, USER_MEDIA_URL_BLOCKED } from "../../util/userMediaUrl.js"
+import {
+    isBlockedUserMediaUrl,
+    resolveUserMediaQueryForLavalink,
+    searchTracksUseBlockedUserMedia,
+    USER_MEDIA_URL_BLOCKED,
+} from "../../util/userMediaUrl.js"
 import {
     createdPlayerOrphanSlotLooksOccupied,
     isSameLivePlayer,
@@ -87,6 +92,18 @@ export async function searchAndEnqueue(
             status: 400,
             error: { error: USER_LOCAL_FILE_QUERY_BLOCKED },
         }
+    }
+    let playbackQuery = query
+    if (!options?.connectOnly) {
+        const pinned = await resolveUserMediaQueryForLavalink(query)
+        if (pinned == null) {
+            return {
+                ok: false,
+                status: 400,
+                error: { error: USER_MEDIA_URL_BLOCKED },
+            }
+        }
+        playbackQuery = pinned
     }
     const guild = client.guilds.cache.get(guildId)
     if (!guild) {
@@ -280,7 +297,7 @@ export async function searchAndEnqueue(
             "web-user"
         let searchResult
         try {
-            searchResult = await player.search(query, {
+            searchResult = await player.search(playbackQuery, {
                 requester: {
                     id: requesterId,
                     username: requesterName,
@@ -302,6 +319,14 @@ export async function searchAndEnqueue(
                 ok: false,
                 status: 404,
                 error: { error: "No matches found." },
+            }
+        }
+        if (searchTracksUseBlockedUserMedia(searchResult.tracks)) {
+            await cleanupCreatedPlayer()
+            return {
+                ok: false,
+                status: 400,
+                error: { error: USER_MEDIA_URL_BLOCKED },
             }
         }
 
