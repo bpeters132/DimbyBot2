@@ -5,6 +5,7 @@ import {
     PLAYLIST_SEARCH_TRANSIENT_ERROR,
     searchTracksForPlaylist,
 } from "../../src/util/playlistQueue.js"
+import { setUserMediaAddressLookupForTests } from "../../src/util/userMediaUrl.js"
 
 function resolvedTrack(opts: {
     title: string
@@ -41,8 +42,10 @@ describe("searchTracksForPlaylist", () => {
     const previousFetch = globalThis.fetch
     before(() => {
         globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaAddressLookupForTests(async () => ["1.1.1.1"])
     })
     after(() => {
+        setUserMediaAddressLookupForTests(null)
         globalThis.fetch = previousFetch
     })
 

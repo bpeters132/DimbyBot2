@@ -129,6 +129,20 @@ describe("block-private-egress dry-run", () => {
         assert.equal(out.includes("-d 172.18.0.5 -j ACCEPT"), false)
         assert.equal(out.includes("-d 172.18.0.6 -j ACCEPT"), false)
         assert.equal(out.includes("-d 172.18.0.7 -j ACCEPT"), false)
+        for (const [ip, dport] of [
+            ["172.18.0.5", "8001"],
+            ["172.18.0.6", "8282"],
+            ["172.18.0.7", "8080"],
+        ] as const) {
+            const accepts = out
+                .split("\n")
+                .filter((line) => line.includes(`-d ${ip} `) && line.includes("-j ACCEPT"))
+            assert.ok(accepts.length > 0, ip)
+            assert.ok(
+                accepts.every((line) => line.includes(`--dport ${dport}`)),
+                `other ports on ${ip} must fall through to the private-range REJECT`
+            )
+        }
         const loopback = "-m owner --uid-owner llhealth -d 127.0.0.1 -p tcp --dport 2333 -j ACCEPT"
         assert.ok(lineIndex(out, loopback) < lineIndex(out, "-d 127.0.0.0/8 -j REJECT"))
         const unscopedLoopback = out.split("\n").filter((line) => {

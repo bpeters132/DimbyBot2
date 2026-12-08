@@ -6,7 +6,10 @@ import {
     searchTracksForPlaylist,
 } from "../../src/util/playlistQueue.js"
 import { USER_LOCAL_FILE_QUERY_BLOCKED } from "../../src/util/localFilesystemMediaQuery.js"
-import { USER_MEDIA_URL_BLOCKED } from "../../src/util/userMediaUrl.js"
+import {
+    setUserMediaAddressLookupForTests,
+    USER_MEDIA_URL_BLOCKED,
+} from "../../src/util/userMediaUrl.js"
 
 function mockPlayer(searchUris: string[]): Player {
     return {
@@ -118,6 +121,7 @@ describe("searchTracksForPlaylist user-media deny", () => {
         const player = mockPlayer(searched)
         const previousFetch = globalThis.fetch
         globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaAddressLookupForTests(async () => ["1.1.1.1"])
         try {
             const result = await searchTracksForPlaylist(
                 player,
@@ -127,6 +131,7 @@ describe("searchTracksForPlaylist user-media deny", () => {
             assert.equal(result.ok, true)
             assert.deepEqual(searched, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
         } finally {
+            setUserMediaAddressLookupForTests(null)
             globalThis.fetch = previousFetch
         }
     })

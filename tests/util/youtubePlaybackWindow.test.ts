@@ -23,6 +23,9 @@ import {
     retryCompanionPlaybackOnce,
 } from "../../src/util/youtubePlaybackWindow.js"
 import { isCompanionResolvedTrack } from "../../src/util/youtubeCompanionPlayback.js"
+import { setUserMediaAddressLookupForTests } from "../../src/util/userMediaUrl.js"
+
+const publicMediaLookup = async () => ["1.1.1.1"]
 
 const VIDEO_A = "dQw4w9WgXcQ"
 const VIDEO_B = "abcdefghijk"
@@ -327,6 +330,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         const player = mockWindowPlayer("g-http-meta", [], meta)
         const previousFetch = globalThis.fetch
         globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaAddressLookupForTests(publicMediaLookup)
         try {
             const result = await ensureCurrentPlayable(
                 () => player,
@@ -340,6 +344,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.ok(typeof current.encoded === "string" && current.encoded.length > 0)
             assert.equal(current.requester, "user-restore")
         } finally {
+            setUserMediaAddressLookupForTests(null)
             globalThis.fetch = previousFetch
         }
     })
@@ -356,6 +361,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
         player.search = async () => ({ tracks: [] }) as never
         const previousFetch = globalThis.fetch
         globalThis.fetch = async () => new Response(null, { status: 200 })
+        setUserMediaAddressLookupForTests(publicMediaLookup)
         try {
             const result = await ensureCurrentPlayable(
                 () => player,
@@ -365,6 +371,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.equal(result, "empty")
             assert.equal(player.queue.current, null)
         } finally {
+            setUserMediaAddressLookupForTests(null)
             globalThis.fetch = previousFetch
         }
     })
@@ -399,6 +406,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             } as never
         }
         const previousFetch = globalThis.fetch
+        setUserMediaAddressLookupForTests(publicMediaLookup)
         let attempts = 0
         globalThis.fetch = (async () => {
             attempts += 1
@@ -428,6 +436,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.equal(isYoutubePlaybackReady(player.queue.current as Track), true)
             assert.equal((player.queue.current as Track).encoded, "enc-after-retry")
         } finally {
+            setUserMediaAddressLookupForTests(null)
             globalThis.fetch = previousFetch
         }
     })
@@ -449,6 +458,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             return { tracks: [] } as never
         }
         const previousFetch = globalThis.fetch
+        setUserMediaAddressLookupForTests(publicMediaLookup)
         globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
             const url =
                 typeof input === "string"
@@ -482,6 +492,7 @@ describe("ensureCurrentPlayable + prefetch window", () => {
             assert.equal(searches, 0)
             assert.deepEqual(requested, [uri, uri])
         } finally {
+            setUserMediaAddressLookupForTests(null)
             globalThis.fetch = previousFetch
         }
     })

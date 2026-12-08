@@ -9,6 +9,9 @@ import {
     type FakeInteractionInput,
 } from "../../test-support/commandFakes.js"
 import playNext from "../../../src/commands/music/PlayNext.js"
+import { setUserMediaAddressLookupForTests } from "../../../src/util/userMediaUrl.js"
+
+const publicMediaLookup = async () => ["1.1.1.1"]
 
 setPlayerSessionPersistenceDbForTests({
     upsertPlayerSession: async () => undefined,
@@ -356,6 +359,7 @@ function installUserMediaFetch(routes: Record<string, { status: number; location
 } {
     const requested: string[] = []
     const previousFetch = globalThis.fetch
+    setUserMediaAddressLookupForTests(publicMediaLookup)
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
         const url = userMediaFetchUrl(input)
         requested.push(url)
@@ -371,6 +375,7 @@ function installUserMediaFetch(routes: Record<string, { status: number; location
     return {
         requested,
         restore() {
+            setUserMediaAddressLookupForTests(null)
             globalThis.fetch = previousFetch
         },
     }
