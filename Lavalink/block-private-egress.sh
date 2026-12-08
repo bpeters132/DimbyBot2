@@ -13,7 +13,9 @@
 # (spotify-tokener 8080, cipher URL port, companion URL port). Other ports on
 # those addresses are rejected with the rest of the private ranges. Loopback is
 # rejected for Java. uid llhealth may open 127.0.0.1/::1 on LAVALINK_PORT so the
-# /version healthcheck can run. DNS is only port 53 on the configured resolver.
+# /version healthcheck can run. DNS is port 53 to the resolv.conf nameservers and
+# to the IPv4 default gateway. Docker DNATs 127.0.0.11:53 to that gateway before
+# filter OUTPUT, so an allow for 127.0.0.11 alone never matches Java's lookups.
 # A resolved companion address in loopback, 0.0.0.0/8, or link-local is refused.
 set -eu
 
@@ -55,6 +57,25 @@ if [ "${1:-}" = "--cidr-check" ]; then
         exit 0
     fi
     exit 1
+fi
+
+# /proc/net/route stores the gateway little-endian: 010012AC is 172.18.0.1.
+hex_le_ipv4() {
+    h=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    case $h in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+        *) return 1 ;;
+    esac
+    o1=$(printf '%s' "$h" | cut -c 7-8)
+    o2=$(printf '%s' "$h" | cut -c 5-6)
+    o3=$(printf '%s' "$h" | cut -c 3-4)
+    o4=$(printf '%s' "$h" | cut -c 1-2)
+    printf '%d.%d.%d.%d\n' "$((0x$o1))" "$((0x$o2))" "$((0x$o3))" "$((0x$o4))"
+}
+
+if [ "${1:-}" = "--decode-gateway" ]; then
+    hex_le_ipv4 "${2:-}"
+    exit $?
 fi
 
 is_ipv4() {
@@ -184,6 +205,29 @@ nameservers() {
     if [ -r /etc/resolv.conf ]; then
         awk '/^nameserver[ \t]+/ { print $2 }' /etc/resolv.conf
     fi
+}
+
+# Post-DNAT target of Docker embedded DNS. Stubbed in dry-run tests so the
+# runner's own default route is not written into the rule list.
+ipv4_gateways() {
+    if [ -n "${LAVALINK_EGRESS_STUB_GATEWAYS+x}" ]; then
+        old_ifs=$IFS
+        IFS=','
+        # shellcheck disable=SC2086
+        set -- $LAVALINK_EGRESS_STUB_GATEWAYS
+        IFS=$old_ifs
+        for gw in "$@"; do
+            [ -n "$gw" ] && printf '%s\n' "$gw"
+        done
+        return 0
+    fi
+    if [ ! -r /proc/net/route ]; then
+        return 0
+    fi
+    awk 'NR > 1 && $2 == "00000000" && $3 != "00000000" { print $3 }' /proc/net/route |
+        while IFS= read -r hex; do
+            hex_le_ipv4 "$hex" || true
+        done
 }
 
 apply() {
@@ -389,6 +433,10 @@ for ns in $(nameservers); do
         *:*) ;;
         *) allow_dns iptables "$ns" ;;
     esac
+done
+for gw in $(ipv4_gateways); do
+    echo "block-private-egress: allow dns -> ${gw}:53" >&2
+    allow_dns iptables "$gw"
 done
 old_ifs=$IFS
 IFS='

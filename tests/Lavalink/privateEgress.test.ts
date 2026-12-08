@@ -22,6 +22,7 @@ function dryRun(env: Record<string, string> = {}) {
         LAVALINK_PORT: "2333",
         LAVALINK_EGRESS_STUB_NAMESERVERS: "127.0.0.11",
         LAVALINK_EGRESS_STUB_RESOLVE: stubHosts,
+        LAVALINK_EGRESS_STUB_GATEWAYS: "",
         ...env,
     })
 }
@@ -157,6 +158,11 @@ describe("block-private-egress dry-run", () => {
             lineIndex(out, "-d 127.0.0.11 -p udp --dport 53 -j ACCEPT") <
                 lineIndex(out, "-d 127.0.0.0/8 -j REJECT")
         )
+        const dnsAccepts = out
+            .split("\n")
+            .filter((line) => line.includes("--dport 53 ") && line.includes("-j ACCEPT"))
+        assert.ok(dnsAccepts.length > 0)
+        assert.ok(dnsAccepts.every((line) => line.includes("-d 127.0.0.11 ")))
         assert.ok(
             lineIndex(out, "-d ::ffff:ac12:5 -p tcp --dport 8001 -j ACCEPT") <
                 lineIndex(out, "-d ::ffff:ac10:0/108 -j REJECT")
@@ -168,6 +174,30 @@ describe("block-private-egress dry-run", () => {
         assert.equal(out.includes("-d 10.0.0.5 -j ACCEPT"), false)
         assert.equal(out.includes("-d 127.0.0.1 -j ACCEPT"), false)
         assert.equal(out.includes("-d 169.254.169.254 -j ACCEPT"), false)
+    })
+
+    it("accepts port 53 to the IPv4 default gateway before rejecting 172.16/12", () => {
+        const result = dryRun({ LAVALINK_EGRESS_STUB_GATEWAYS: "172.18.0.1" })
+        assert.equal(result.status, 0, result.stderr)
+        const out = result.stdout
+        const udp = "-d 172.18.0.1 -p udp --dport 53 -j ACCEPT"
+        const tcp = "-d 172.18.0.1 -p tcp --dport 53 -j ACCEPT"
+        assert.ok(lineIndex(out, udp) < lineIndex(out, "-d 172.16.0.0/12 -j REJECT"))
+        assert.ok(lineIndex(out, tcp) < lineIndex(out, "-d 172.16.0.0/12 -j REJECT"))
+        const accepts = out
+            .split("\n")
+            .filter((line) => line.includes("-d 172.18.0.1 ") && line.includes("-j ACCEPT"))
+        assert.deepEqual(accepts, [
+            `iptables -A LAVALINK_EGRESS ${udp}`,
+            `iptables -A LAVALINK_EGRESS ${tcp}`,
+        ])
+        assert.equal(out.includes("-d 172.18.0.1 -j ACCEPT"), false)
+    })
+
+    it("decodes a little-endian /proc/net/route gateway", () => {
+        const result = runEgress(["--decode-gateway", "010012AC"], {})
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(result.stdout.trim(), "172.18.0.1")
     })
 
     it("allows a resolved RFC1918 companion address and still rejects the rest of that range", () => {
