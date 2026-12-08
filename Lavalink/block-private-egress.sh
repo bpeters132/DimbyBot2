@@ -9,10 +9,12 @@
 #
 # This filter runs in the container network namespace (compose grants NET_ADMIN).
 # Public destinations stay open: YouTube, SoundCloud, Discord voice, Maven, direct
-# HTTP and icy. Companion hosts are explicit exceptions. Loopback is closed except
-# TCP to LAVALINK_PORT (the in-container /version healthcheck) and DNS on the
-# configured resolver (Docker's 127.0.0.11:53). A resolved companion address in
-# loopback, 0.0.0.0/8, or link-local is refused so DNS cannot punch that hole.
+# HTTP and icy. Companion exceptions are TCP to the one port Lavalink uses
+# (spotify-tokener 8080, cipher URL port, companion URL port). Other ports on
+# those addresses are rejected with the rest of the private ranges. Loopback is
+# rejected for Java. uid llhealth may open 127.0.0.1/::1 on LAVALINK_PORT so the
+# /version healthcheck can run. DNS is only port 53 on the configured resolver.
+# A resolved companion address in loopback, 0.0.0.0/8, or link-local is refused.
 set -eu
 
 DRY_RUN=0
@@ -240,10 +242,66 @@ allow_dns() {
     apply "$family" -A LAVALINK_EGRESS -d "$ns" -p tcp --dport 53 -j ACCEPT
 }
 
-allow_ip() {
+allow_tcp() {
     family=$1
     ip=$2
-    apply "$family" -A LAVALINK_EGRESS -d "$ip" -j ACCEPT
+    dport=$3
+    apply "$family" -A LAVALINK_EGRESS -d "$ip" -p tcp --dport "$dport" -j ACCEPT
+}
+
+# Loopback /version probe identity. Java stays root; only this uid may open
+# 127.0.0.1/::1 on LAVALINK_PORT. See healthcheck.sh.
+LLHEALTH_USER=llhealth
+
+port_from_url() {
+    url=$1
+    scheme=${url%%://*}
+    rest=${url#*://}
+    if [ "$rest" = "$url" ] || [ -z "$rest" ]; then
+        echo "block-private-egress: not a URL: $url" >&2
+        return 1
+    fi
+    rest=${rest%%/*}
+    rest=${rest%%\?*}
+    rest=${rest##*@}
+    default_port=80
+    case $scheme in
+        https | HTTPS) default_port=443 ;;
+    esac
+    case $rest in
+        \[*\])
+            after=${rest#*\]}
+            case $after in
+                :*)
+                    printf '%s\n' "${after#:}"
+                    ;;
+                *)
+                    printf '%s\n' "$default_port"
+                    ;;
+            esac
+            ;;
+        *:*)
+            printf '%s\n' "${rest##*:}"
+            ;;
+        *)
+            printf '%s\n' "$default_port"
+            ;;
+    esac
+}
+
+require_port() {
+    dport=$1
+    label=$2
+    case $dport in
+        '' | *[!0-9]*)
+            echo "block-private-egress: $label port must be numeric" >&2
+            exit 1
+            ;;
+    esac
+    if [ "$dport" -lt 1 ] || [ "$dport" -gt 65535 ]; then
+        echo "block-private-egress: $label port out of range" >&2
+        exit 1
+    fi
 }
 
 port=${LAVALINK_PORT:-2333}
@@ -266,19 +324,34 @@ companion_url=${INVIDIOUS_COMPANION_URL:-}
 if [ -z "$companion_url" ]; then
     companion_url=http://invidious-companion:8282
 fi
+# Same default string as customTokenEndpoint in entrypoint.sh.
+spotify_token_url=${LAVALINK_SPOTIFY_TOKEN_URL:-http://spotify-tokener:8080/api/token}
 
-hosts="spotify-tokener $(host_from_url "$cipher_url") $(host_from_url "$companion_url")"
-if [ -n "${LAVALINK_EGRESS_ALLOW_HOSTS:-}" ]; then
-    extra=$(printf '%s' "$LAVALINK_EGRESS_ALLOW_HOSTS" | tr ',' ' ')
-    hosts="$hosts $extra"
-fi
+cipher_port=$(port_from_url "$cipher_url") || exit 1
+companion_port=$(port_from_url "$companion_url") || exit 1
+spotify_port=$(port_from_url "$spotify_token_url") || exit 1
+require_port "$cipher_port" "yt-cipher"
+require_port "$companion_port" "invidious-companion"
+require_port "$spotify_port" "spotify-tokener"
 
-# Unique hosts, stable order.
-hosts=$(printf '%s\n' $hosts | awk 'NF && !seen[$0]++')
+# host and the TCP port Lavalink actually uses for that service. Other ports on
+# the same address fall through to the private-range REJECT.
+endpoints="$(host_from_url "$spotify_token_url") $spotify_port
+$(host_from_url "$cipher_url") $cipher_port
+$(host_from_url "$companion_url") $companion_port"
 
-resolved_v4=""
-resolved_v6=""
-for host in $hosts; do
+v4_allows=""
+v6_allows=""
+old_ifs=$IFS
+IFS='
+'
+# shellcheck disable=SC2086
+set -- $endpoints
+IFS=$old_ifs
+for endpoint in "$@"; do
+    [ -n "$endpoint" ] || continue
+    host=${endpoint%% *}
+    dport=${endpoint##* }
     ips=$(resolve_host "$host") || exit 1
     for ip in $ips; do
         if is_disallowed_exception "$ip"; then
@@ -286,32 +359,46 @@ for host in $hosts; do
             exit 1
         fi
         if is_ipv4 "$ip"; then
-            resolved_v4="$resolved_v4 $ip"
-            resolved_v6="$resolved_v6 $(v4_to_mapped "$ip")"
+            v4_allows="${v4_allows}${ip} ${dport}
+"
+            v6_allows="${v6_allows}$(v4_to_mapped "$ip") ${dport}
+"
         else
             case $ip in
-                *:*) resolved_v6="$resolved_v6 $ip" ;;
+                *:*)
+                    v6_allows="${v6_allows}${ip} ${dport}
+"
+                    ;;
                 *)
                     echo "block-private-egress: unsupported address $ip for $host" >&2
                     exit 1
                     ;;
             esac
         fi
-        echo "block-private-egress: allow $host -> $ip" >&2
+        echo "block-private-egress: allow $host -> ${ip}:${dport}" >&2
     done
 done
 
 install_chain iptables
 apply iptables -A LAVALINK_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-apply iptables -A LAVALINK_EGRESS -d 127.0.0.1 -p tcp --dport "$port" -j ACCEPT
+# Healthcheck-only. Java (root) does not match uid llhealth, so a redirected
+# GET to 127.0.0.1:LAVALINK_PORT is rejected with the rest of loopback.
+apply iptables -A LAVALINK_EGRESS -m owner --uid-owner "$LLHEALTH_USER" -d 127.0.0.1 -p tcp --dport "$port" -j ACCEPT
 for ns in $(nameservers); do
     case $ns in
         *:*) ;;
         *) allow_dns iptables "$ns" ;;
     esac
 done
-for ip in $resolved_v4; do
-    allow_ip iptables "$ip"
+old_ifs=$IFS
+IFS='
+'
+# shellcheck disable=SC2086
+set -- $v4_allows
+IFS=$old_ifs
+for allow in "$@"; do
+    [ -n "$allow" ] || continue
+    allow_tcp iptables "${allow%% *}" "${allow##* }"
 done
 reject_private_v4
 
@@ -322,14 +409,21 @@ fi
 if [ "$apply_v6" -eq 1 ]; then
     install_chain ip6tables
     apply ip6tables -A LAVALINK_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-    apply ip6tables -A LAVALINK_EGRESS -d ::1 -p tcp --dport "$port" -j ACCEPT
+    apply ip6tables -A LAVALINK_EGRESS -m owner --uid-owner "$LLHEALTH_USER" -d ::1 -p tcp --dport "$port" -j ACCEPT
     for ns in $(nameservers); do
         case $ns in
             *:*) allow_dns ip6tables "$ns" ;;
         esac
     done
-    for ip in $resolved_v6; do
-        allow_ip ip6tables "$ip"
+    old_ifs=$IFS
+    IFS='
+'
+    # shellcheck disable=SC2086
+    set -- $v6_allows
+    IFS=$old_ifs
+    for allow in "$@"; do
+        [ -n "$allow" ] || continue
+        allow_tcp ip6tables "${allow%% *}" "${allow##* }"
     done
     reject_private_v6
 fi

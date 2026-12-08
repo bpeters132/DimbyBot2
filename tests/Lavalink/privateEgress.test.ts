@@ -120,26 +120,35 @@ describe("block-private-egress dry-run", () => {
         for (const rule of rejects) {
             assert.ok(out.includes(rule), rule)
         }
-        assert.ok(
-            lineIndex(out, "-d 172.18.0.5 -j ACCEPT") < lineIndex(out, "-d 172.16.0.0/12 -j REJECT")
-        )
-        assert.ok(
-            lineIndex(out, "-d 172.18.0.6 -j ACCEPT") < lineIndex(out, "-d 172.16.0.0/12 -j REJECT")
-        )
-        assert.ok(
-            lineIndex(out, "-d 172.18.0.7 -j ACCEPT") < lineIndex(out, "-d 172.16.0.0/12 -j REJECT")
-        )
-        assert.ok(
-            lineIndex(out, "-d 127.0.0.1 -p tcp --dport 2333 -j ACCEPT") <
-                lineIndex(out, "-d 127.0.0.0/8 -j REJECT")
-        )
+        const cipher = "-d 172.18.0.5 -p tcp --dport 8001 -j ACCEPT"
+        const companion = "-d 172.18.0.6 -p tcp --dport 8282 -j ACCEPT"
+        const spotify = "-d 172.18.0.7 -p tcp --dport 8080 -j ACCEPT"
+        assert.ok(lineIndex(out, cipher) < lineIndex(out, "-d 172.16.0.0/12 -j REJECT"))
+        assert.ok(lineIndex(out, companion) < lineIndex(out, "-d 172.16.0.0/12 -j REJECT"))
+        assert.ok(lineIndex(out, spotify) < lineIndex(out, "-d 172.16.0.0/12 -j REJECT"))
+        assert.equal(out.includes("-d 172.18.0.5 -j ACCEPT"), false)
+        assert.equal(out.includes("-d 172.18.0.6 -j ACCEPT"), false)
+        assert.equal(out.includes("-d 172.18.0.7 -j ACCEPT"), false)
+        const loopback = "-m owner --uid-owner llhealth -d 127.0.0.1 -p tcp --dport 2333 -j ACCEPT"
+        assert.ok(lineIndex(out, loopback) < lineIndex(out, "-d 127.0.0.0/8 -j REJECT"))
+        const unscopedLoopback = out.split("\n").filter((line) => {
+            return (
+                line.includes("-d 127.0.0.1 ") &&
+                line.includes("-j ACCEPT") &&
+                !line.includes("--uid-owner llhealth")
+            )
+        })
+        assert.deepEqual(unscopedLoopback, [])
         assert.ok(
             lineIndex(out, "-d 127.0.0.11 -p udp --dport 53 -j ACCEPT") <
                 lineIndex(out, "-d 127.0.0.0/8 -j REJECT")
         )
         assert.ok(
-            lineIndex(out, "-d ::ffff:ac12:5 -j ACCEPT") <
+            lineIndex(out, "-d ::ffff:ac12:5 -p tcp --dport 8001 -j ACCEPT") <
                 lineIndex(out, "-d ::ffff:ac10:0/108 -j REJECT")
+        )
+        assert.ok(
+            out.includes("-m owner --uid-owner llhealth -d ::1 -p tcp --dport 2333 -j ACCEPT")
         )
         assert.equal(out.includes("postgres-db"), false)
         assert.equal(out.includes("-d 10.0.0.5 -j ACCEPT"), false)
@@ -155,15 +164,18 @@ describe("block-private-egress dry-run", () => {
         assert.equal(result.status, 0, result.stderr)
         const out = result.stdout
         assert.ok(
-            lineIndex(out, "-d 10.0.0.5 -j ACCEPT") < lineIndex(out, "-d 10.0.0.0/8 -j REJECT")
+            lineIndex(out, "-d 10.0.0.5 -p tcp --dport 8001 -j ACCEPT") <
+                lineIndex(out, "-d 10.0.0.0/8 -j REJECT")
         )
         assert.ok(
-            lineIndex(out, "-d 192.168.1.9 -j ACCEPT") <
+            lineIndex(out, "-d 192.168.1.9 -p tcp --dport 8282 -j ACCEPT") <
                 lineIndex(out, "-d 192.168.0.0/16 -j REJECT")
         )
         assert.ok(
-            lineIndex(out, "-d 100.64.1.1 -j ACCEPT") < lineIndex(out, "-d 100.64.0.0/10 -j REJECT")
+            lineIndex(out, "-d 100.64.1.1 -p tcp --dport 8080 -j ACCEPT") <
+                lineIndex(out, "-d 100.64.0.0/10 -j REJECT")
         )
+        assert.equal(out.includes("-d 10.0.0.5 -j ACCEPT"), false)
     })
 
     it("allows the host from INVIDIOUS_COMPANION_URL", () => {
@@ -173,8 +185,25 @@ describe("block-private-egress dry-run", () => {
                 "yt-cipher=172.18.0.5,companion.internal=172.18.0.9,spotify-tokener=172.18.0.7",
         })
         assert.equal(result.status, 0, result.stderr)
-        assert.ok(result.stdout.includes("-d 172.18.0.9 -j ACCEPT"))
+        assert.ok(result.stdout.includes("-d 172.18.0.9 -p tcp --dport 8282 -j ACCEPT"))
+        assert.equal(result.stdout.includes("-d 172.18.0.9 -j ACCEPT"), false)
         assert.equal(result.stdout.includes("invidious-companion"), false)
+    })
+
+    it("uses the cipher and companion URL ports and no other port on those addresses", () => {
+        const result = dryRun({
+            LAVALINK_YOUTUBE_CIPHER_URL: "http://yt-cipher:9001",
+            INVIDIOUS_COMPANION_URL: "https://invidious-companion/stream",
+            LAVALINK_SPOTIFY_TOKEN_URL: "http://spotify-tokener:8080/api/token",
+        })
+        assert.equal(result.status, 0, result.stderr)
+        const out = result.stdout
+        assert.ok(out.includes("-d 172.18.0.5 -p tcp --dport 9001 -j ACCEPT"))
+        assert.ok(out.includes("-d 172.18.0.6 -p tcp --dport 443 -j ACCEPT"))
+        assert.ok(out.includes("-d 172.18.0.7 -p tcp --dport 8080 -j ACCEPT"))
+        assert.equal(out.includes("--dport 8001"), false)
+        assert.equal(out.includes("--dport 8282"), false)
+        assert.equal(out.includes("-d 172.18.0.5 -j ACCEPT"), false)
     })
 
     it("refuses a companion address that would open loopback, IMDS, or IPv6 link-local", () => {
@@ -214,6 +243,13 @@ describe("lavalink compose egress", () => {
         assert.ok(javaAt > filterAt)
         assert.match(dockerfile, /iptables/)
         assert.match(dockerfile, /COPY block-private-egress\.sh/)
-        assert.match(entrypoint, /customTokenEndpoint: "http:\/\/spotify-tokener:8080\/api\/token"/)
+        assert.match(
+            entrypoint,
+            /LAVALINK_SPOTIFY_TOKEN_URL=\$\{LAVALINK_SPOTIFY_TOKEN_URL:-http:\/\/spotify-tokener:8080\/api\/token\}/
+        )
+        assert.match(entrypoint, /customTokenEndpoint: "\$\{LAVALINK_SPOTIFY_TOKEN_URL\}"/)
+        const healthcheck = readFileSync(path.join(root, "Lavalink/healthcheck.sh"), "utf8")
+        assert.match(healthcheck, /su -m -s \/bin\/sh llhealth/)
+        assert.match(dockerfile, /adduser .* llhealth/)
     })
 })

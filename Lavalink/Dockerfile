@@ -29,6 +29,7 @@ RUN dos2unix entrypoint.sh healthcheck.sh block-private-egress.sh \
     && chmod +x entrypoint.sh \
     && chmod +x healthcheck.sh \
     && chmod +x block-private-egress.sh \
+    && adduser -D -H -u 65532 -s /sbin/nologin llhealth \
     && mkdir -p /tmp \
     && chmod 1777 /tmp
 
