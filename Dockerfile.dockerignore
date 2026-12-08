@@ -1,0 +1,47 @@
+# BuildKit uses this file instead of .dockerignore for `docker build -f Dockerfile`.
+# Keep the rules below in sync with .dockerignore, then add Bot-only exclusions.
+
+# Git specific
+.git
+.gitignore
+
+# Node specific
+node_modules
+dist
+src/web/.next
+.next
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime / local data (exclude from image build context)
+downloads/
+logs/
+storage/
+
+# Docker specific
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Logs
+logs.log
+*.log
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# Env files (should be passed through compose)
+.env
+.env.*
+
+# Generated config files
+Lavalink/application.yml
+lavaNodesConfig.js
+
+# Don't include Lavalink build context in bot build context
+Lavalink/
+
+# Root tsc excludes the Dashboard. A Dashboard-only edit must not bust the Bot compile layer.
+src/web

@@ -9,6 +9,10 @@ env:
     IMAGE_WEB_SHA: ghcr.io/${{ github.repository_owner }}/dimbybot2/web:${{ github.sha }}
     IMAGE_LAVALINK: ghcr.io/${{ github.repository_owner }}/dimbybot2/lavalink:latest
     IMAGE_LAVALINK_SHA: ghcr.io/${{ github.repository_owner }}/dimbybot2/lavalink:${{ github.sha }}
+    # BuildKit layer cache only. Never write these refs into the deploy host .env.
+    IMAGE_BOT_CACHE: ghcr.io/${{ github.repository_owner }}/dimbybot2/bot:buildcache
+    IMAGE_WEB_CACHE: ghcr.io/${{ github.repository_owner }}/dimbybot2/web:buildcache
+    IMAGE_LAVALINK_CACHE: ghcr.io/${{ github.repository_owner }}/dimbybot2/lavalink:buildcache
 
 permissions:
     contents: read
@@ -42,45 +46,15 @@ concurrency:
     cancel-in-progress: false
 
 jobs:
-    # Same commands as tests.yml. Re-run on push and workflow_dispatch so image
-    # build and deploy cannot start after typecheck, lint, or unit tests fail.
+    # Same steps as tests.yml (reusable validate.yml). Image builds wait for this
+    # so a red typecheck, lint, or unit suite cannot publish or deploy.
     typecheck-lint-test:
-        runs-on: ubuntu-latest
-        timeout-minutes: 20
         permissions:
             contents: read
-        steps:
-            - name: Checkout code
-              uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: ./.github/workflows/validate.yml
 
-            - name: Set up Node.js from .nvmrc
-              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-              with:
-                  node-version-file: ".nvmrc"
-                  cache: "yarn"
-
-            - name: Enable Corepack
-              run: corepack enable
-
-            - name: Install dependencies
-              run: yarn install --frozen-lockfile
-
-            - name: Install web dependencies
-              run: yarn web:install --frozen-lockfile
-
-            - name: Generate Prisma client
-              run: yarn db:generate
-
-            - name: Typecheck
-              run: yarn typecheck
-
-            - name: Lint
-              run: yarn lint
-
-            - name: Test
-              run: yarn test
-
-    build-and-push:
+    # Bot, Dashboard, and Lavalink publish :<sha> in parallel. :buildcache is layer cache only.
+    build-bot:
         needs: typecheck-lint-test
         if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.skip_build) }}
         runs-on: ubuntu-latest
@@ -111,10 +85,32 @@ jobs:
                   tags: |
                       ${{ env.IMAGE_BOT }}
                       ${{ env.IMAGE_BOT_SHA }}
-                  cache-from: type=gha
-                  cache-to: type=gha,mode=max
-                  provenance: true
-                  sbom: true
+                  cache-from: type=registry,ref=${{ env.IMAGE_BOT_CACHE }}
+                  cache-to: type=registry,ref=${{ env.IMAGE_BOT_CACHE }},mode=max
+                  provenance: false
+                  sbom: false
+
+    build-web:
+        needs: typecheck-lint-test
+        if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.skip_build) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
+
+            - name: Log in to GitHub Container Registry
+              uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+              with:
+                  registry: ${{ env.REGISTRY }}
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
 
             - name: Build and push web image
               uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
@@ -125,41 +121,55 @@ jobs:
                   tags: |
                       ${{ env.IMAGE_WEB }}
                       ${{ env.IMAGE_WEB_SHA }}
-                  cache-from: type=gha
-                  cache-to: type=gha,mode=max
-                  provenance: true
-                  sbom: true
+                  cache-from: type=registry,ref=${{ env.IMAGE_WEB_CACHE }}
+                  cache-to: type=registry,ref=${{ env.IMAGE_WEB_CACHE }},mode=max
+                  provenance: false
+                  sbom: false
 
-            # Three application images for production compose; postgres, spotify-tokener, yt-cipher, and invidious-companion use upstream images.
-            - name: Verify bot image contains Prisma runtime assets
-              run: |
-                  docker pull "$IMAGE_BOT_SHA"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_BOT_SHA" -c "test -f /app/dist/server.js"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_BOT_SHA" -c "test -f /app/prisma/schema.prisma"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_BOT_SHA" -c "test -d /app/prisma/migrations"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_BOT_SHA" -c "test -f /app/prisma.config.ts"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_BOT_SHA" -c "test -f /app/src/util/prismaDatasourceUrl.js"
+    # Third application image for production compose; postgres, spotify-tokener, yt-cipher, and invidious-companion use upstream images.
+    build-lavalink:
+        needs: typecheck-lint-test
+        if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.skip_build) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-            - name: Verify web image contains Next.js standalone
-              run: |
-                  docker pull "$IMAGE_WEB_SHA"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_WEB_SHA" -c "test -f /app/server.js || test -f /app/src/web/server.js"
-                  docker run --rm --entrypoint /bin/sh "$IMAGE_WEB_SHA" -c "test -d /app/.next/static"
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
 
-            - name: Build lavalink image
-              run: |
-                  docker build -t "$IMAGE_LAVALINK" -t "$IMAGE_LAVALINK_SHA" -f Lavalink/Dockerfile ./Lavalink
+            - name: Log in to GitHub Container Registry
+              uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+              with:
+                  registry: ${{ env.REGISTRY }}
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
 
-            - name: Push lavalink image
-              run: |
-                  docker push "$IMAGE_LAVALINK"
-                  docker push "$IMAGE_LAVALINK_SHA"
+            - name: Build and push lavalink image
+              uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
+              with:
+                  context: ./Lavalink
+                  file: Lavalink/Dockerfile
+                  push: true
+                  tags: |
+                      ${{ env.IMAGE_LAVALINK }}
+                      ${{ env.IMAGE_LAVALINK_SHA }}
+                  cache-from: type=registry,ref=${{ env.IMAGE_LAVALINK_CACHE }}
+                  cache-to: type=registry,ref=${{ env.IMAGE_LAVALINK_CACHE }},mode=max
+                  provenance: false
+                  sbom: false
 
     deploy:
         needs:
             - typecheck-lint-test
-            - build-and-push
-        if: always() && needs.typecheck-lint-test.result == 'success' && (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped')
+            - build-bot
+            - build-web
+            - build-lavalink
+        if: always() && needs.typecheck-lint-test.result == 'success' && (needs.build-bot.result == 'success' || needs.build-bot.result == 'skipped') && (needs.build-web.result == 'success' || needs.build-web.result == 'skipped') && (needs.build-lavalink.result == 'success' || needs.build-lavalink.result == 'skipped')
         runs-on: ubuntu-latest
         timeout-minutes: 15
         permissions:

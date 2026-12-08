@@ -44,6 +44,7 @@
         "@opentelemetry/api": "^1.9.1",
         "@prisma/adapter-pg": "^7.10.1",
         "@prisma/client": "^7.10.1",
+        "prisma": "^7.10.1",
         "@snazzah/davey": "^0.1.10",
         "better-auth": "1.7.30",
         "colors": "^1.4.0",
@@ -73,7 +74,6 @@
         "husky": "^9.1.7",
         "nodemon": "^3.1.14",
         "prettier": "3.10.2",
-        "prisma": "^7.10.1",
         "tsx": "^4.20.5",
         "typescript": "^5.8.2",
         "typescript-eslint": "^8.26.1"
