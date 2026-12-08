@@ -153,10 +153,19 @@ describe("block-private-egress dry-run", () => {
             )
         })
         assert.deepEqual(unscopedLoopback, [])
-        assert.ok(
-            lineIndex(out, "-d 127.0.0.11 -p udp --dport 53 -j ACCEPT") <
-                lineIndex(out, "-d 127.0.0.0/8 -j REJECT")
-        )
+        const stubUdp = "-d 127.0.0.11 -p udp -m conntrack --ctorigdstport 53 -j ACCEPT"
+        const stubTcp = "-d 127.0.0.11 -p tcp -m conntrack --ctorigdstport 53 -j ACCEPT"
+        assert.ok(lineIndex(out, stubUdp) < lineIndex(out, "-d 127.0.0.0/8 -j REJECT"))
+        assert.ok(lineIndex(out, stubTcp) < lineIndex(out, "-d 127.0.0.0/8 -j REJECT"))
+        const stubAccepts = out
+            .split("\n")
+            .filter((line) => line.includes("-d 127.0.0.11 ") && line.includes("-j ACCEPT"))
+        assert.deepEqual(stubAccepts, [
+            `iptables -A LAVALINK_EGRESS ${stubUdp}`,
+            `iptables -A LAVALINK_EGRESS ${stubTcp}`,
+        ])
+        assert.equal(out.includes("-d 127.0.0.11 -p udp --dport 53"), false)
+        assert.equal(out.includes("-d 127.0.0.11 -p tcp --dport 53"), false)
         assert.ok(
             lineIndex(out, "-d ::ffff:ac12:5 -p tcp --dport 8001 -j ACCEPT") <
                 lineIndex(out, "-d ::ffff:ac10:0/108 -j REJECT")
@@ -168,6 +177,23 @@ describe("block-private-egress dry-run", () => {
         assert.equal(out.includes("-d 10.0.0.5 -j ACCEPT"), false)
         assert.equal(out.includes("-d 127.0.0.1 -j ACCEPT"), false)
         assert.equal(out.includes("-d 169.254.169.254 -j ACCEPT"), false)
+    })
+
+    it("keeps a non-stub resolver on port 53 and does not allow the bridge gateway", () => {
+        const result = dryRun({
+            LAVALINK_EGRESS_STUB_NAMESERVERS: "127.0.0.11,1.1.1.1",
+            LAVALINK_EGRESS_STUB_GATEWAYS: "172.18.0.1",
+        })
+        assert.equal(result.status, 0, result.stderr)
+        const out = result.stdout
+        const stubUdp = "-d 127.0.0.11 -p udp -m conntrack --ctorigdstport 53 -j ACCEPT"
+        const stubTcp = "-d 127.0.0.11 -p tcp -m conntrack --ctorigdstport 53 -j ACCEPT"
+        assert.ok(lineIndex(out, stubUdp) < lineIndex(out, "-d 127.0.0.0/8 -j REJECT"))
+        assert.ok(lineIndex(out, stubTcp) < lineIndex(out, "-d 127.0.0.0/8 -j REJECT"))
+        assert.ok(out.includes("-d 1.1.1.1 -p udp --dport 53 -j ACCEPT"))
+        assert.ok(out.includes("-d 1.1.1.1 -p tcp --dport 53 -j ACCEPT"))
+        assert.equal(out.includes("-d 1.1.1.1 -j ACCEPT"), false)
+        assert.equal(out.includes("172.18.0.1"), false)
     })
 
     it("allows a resolved RFC1918 companion address and still rejects the rest of that range", () => {

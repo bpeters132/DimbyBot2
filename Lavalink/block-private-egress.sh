@@ -13,8 +13,12 @@
 # (spotify-tokener 8080, cipher URL port, companion URL port). Other ports on
 # those addresses are rejected with the rest of the private ranges. Loopback is
 # rejected for Java. uid llhealth may open 127.0.0.1/::1 on LAVALINK_PORT so the
-# /version healthcheck can run. DNS is only port 53 on the configured resolver.
-# A resolved companion address in loopback, 0.0.0.0/8, or link-local is refused.
+# /version healthcheck can run. DNS to a resolv.conf nameserver is port 53.
+# On a user-defined network that nameserver is 127.0.0.11. Docker DNATs the
+# query to the same address on a per-container high port before filter OUTPUT.
+# The stub allow matches that translated packet by its original destination
+# port. The bridge gateway is not the translated destination. A resolved
+# companion address in loopback, 0.0.0.0/8, or link-local is refused.
 set -eu
 
 DRY_RUN=0
@@ -238,6 +242,15 @@ reject_private_v6() {
 allow_dns() {
     family=$1
     ns=$2
+    # Docker's embedded resolver listens on 127.0.0.11 at a high port and
+    # DNATs :53 to that port in nat OUTPUT, before filter OUTPUT. --dport 53
+    # misses the translated packet. DNAT keeps the original conntrack port.
+    if [ "$family" = iptables ] && [ "$ns" = 127.0.0.11 ]; then
+        echo "block-private-egress: allow dns -> ${ns} (original port 53)" >&2
+        apply "$family" -A LAVALINK_EGRESS -d "$ns" -p udp -m conntrack --ctorigdstport 53 -j ACCEPT
+        apply "$family" -A LAVALINK_EGRESS -d "$ns" -p tcp -m conntrack --ctorigdstport 53 -j ACCEPT
+        return 0
+    fi
     apply "$family" -A LAVALINK_EGRESS -d "$ns" -p udp --dport 53 -j ACCEPT
     apply "$family" -A LAVALINK_EGRESS -d "$ns" -p tcp --dport 53 -j ACCEPT
 }

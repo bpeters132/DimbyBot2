@@ -1,5 +1,5 @@
 # Pin Node 24 + Alpine; apk packages are unpinned so repo updates within the Alpine minor do not break builds.
-FROM node:24-alpine3.22 AS builder
+FROM node:24-alpine3.22 AS deps
 
 WORKDIR /app
 
@@ -21,35 +21,64 @@ RUN apk add --no-cache \
 
 COPY package.json yarn.lock ./
 COPY scripts/postinstall-prisma.mjs scripts/prepare-husky.mjs scripts/
-RUN yarn install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.cache/yarn,sharing=locked \
+    yarn install --frozen-lockfile
+
+# Schema and the one helper prisma.config.ts imports. A later source edit does not redo this install.
+COPY prisma ./prisma
+COPY prisma.config.ts ./prisma.config.ts
+COPY src/util/prismaDatasourceUrl.ts ./src/util/prismaDatasourceUrl.ts
+RUN yarn db:generate \
+    && test -f node_modules/.prisma/client/default.js
+
+FROM deps AS build
 
 COPY . .
-RUN yarn db:generate && yarn build:bot \
-    && yarn install --production --frozen-lockfile \
-    && test -f node_modules/.prisma/client/default.js
+RUN yarn build:bot
+
+# Runs in parallel with tsc. sodium is a production dependency and still compiles here.
+FROM node:24-alpine3.22 AS prod-deps
+
+WORKDIR /app
+
+RUN apk add --no-cache \
+    python3 \
+    build-base \
+    autoconf \
+    automake \
+    libtool \
+    g++
+
+COPY package.json yarn.lock ./
+COPY scripts/postinstall-prisma.mjs scripts/prepare-husky.mjs scripts/
+RUN --mount=type=cache,target=/root/.cache/yarn,sharing=locked \
+    yarn install --production --frozen-lockfile
+
+COPY --from=deps /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=deps /app/node_modules/@prisma/client ./node_modules/@prisma/client
 
 # --- runtime image ---
 FROM node:24-alpine3.22
 
 WORKDIR /app
 
-# Runtime: ffmpeg + Python for the copied venv; yt-dlp venv is built in the builder stage.
+# Runtime: ffmpeg + Python for the copied venv; yt-dlp venv is built in the deps stage.
 RUN apk add --no-cache \
     python3 \
     ffmpeg \
     su-exec \
     wget
 
-COPY --from=builder /opt/venv /opt/venv
+COPY --from=deps /opt/venv /opt/venv
 RUN ln -sf /opt/venv/bin/yt-dlp /usr/bin/yt-dlp
 
 COPY package.json yarn.lock ./
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=deps /app/prisma ./prisma
+COPY --from=deps /app/prisma.config.ts ./prisma.config.ts
 # prisma.config.ts imports this compiled helper; `src/` is otherwise omitted from the runtime image.
-COPY --from=builder /app/dist/util/prismaDatasourceUrl.js ./src/util/prismaDatasourceUrl.js
+COPY --from=build /app/dist/util/prismaDatasourceUrl.js ./src/util/prismaDatasourceUrl.js
 
 # Runtime environment (inject via compose/K8s; do not bake secrets into the image):
 #   Required for Lavalink: LAVALINK_HOST, LAVALINK_PORT, LAVALINK_PASSWORD, LAVALINK_NODE_ID, LAVALINK_SECURE
@@ -66,6 +95,12 @@ RUN apk add --no-cache dos2unix \
     && dos2unix entrypoint.sh healthcheck.sh \
     && chmod +x entrypoint.sh healthcheck.sh \
     && apk del dos2unix \
+    && test -f /app/dist/server.js \
+    && test -f /app/prisma/schema.prisma \
+    && test -d /app/prisma/migrations \
+    && test -f /app/prisma.config.ts \
+    && test -f /app/src/util/prismaDatasourceUrl.js \
+    && test -f /app/node_modules/.prisma/client/default.js \
     && mkdir -p /app/storage \
     && chown -R node:node /app/dist /app/prisma /app/storage \
     && chown node:node /app \

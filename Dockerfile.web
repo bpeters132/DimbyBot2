@@ -3,20 +3,25 @@ FROM node:24-alpine3.22 AS builder
 
 WORKDIR /app
 
-# Root lockfile installs bot deps (e.g. `sodium` for @discordjs/voice); that package builds libsodium and needs a toolchain.
-RUN apk add --no-cache \
-    build-base \
-    autoconf \
-    automake \
-    libtool \
-    python3
-
 COPY package.json yarn.lock ./
 COPY scripts/postinstall-prisma.mjs scripts/prepare-husky.mjs scripts/
-RUN yarn install --frozen-lockfile
+# The Dashboard does not import sodium or ffmpeg-static. Skip root lifecycle scripts so those native builds do not run.
+# prisma generate runs explicitly below; web:install's postinstall needs the Prisma CLI from this install.
+RUN --mount=type=cache,target=/root/.cache/yarn,sharing=locked \
+    yarn install --frozen-lockfile --ignore-scripts
+
+COPY prisma ./prisma
+COPY prisma.config.ts ./prisma.config.ts
+COPY src/util/prismaDatasourceUrl.ts ./src/util/prismaDatasourceUrl.ts
+RUN yarn db:generate
+
+COPY src/web/package.json src/web/yarn.lock src/web/
+RUN --mount=type=cache,target=/root/.cache/yarn,sharing=locked \
+    yarn --cwd src/web install --frozen-lockfile
 
 COPY . .
-RUN yarn db:generate && yarn web:install && yarn --cwd src/web build
+RUN --mount=type=cache,target=/app/src/web/.next/cache,sharing=locked \
+    yarn --cwd src/web build
 
 FROM node:24-alpine3.22
 
@@ -33,7 +38,9 @@ RUN dos2unix /app/web-entrypoint.sh \
 COPY --from=builder /app/src/web/.next/standalone /app
 COPY --from=builder /app/src/web/.next/static /app/.next/static
 
-RUN chown -R webuser:webuser /app
+RUN (test -f /app/server.js || test -f /app/src/web/server.js) \
+    && test -d /app/.next/static \
+    && chown -R webuser:webuser /app
 
 USER webuser
 

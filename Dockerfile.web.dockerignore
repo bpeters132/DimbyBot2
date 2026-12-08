@@ -1,0 +1,56 @@
+# BuildKit uses this file instead of .dockerignore for `docker build -f Dockerfile.web`.
+# Keep the shared rules in sync with .dockerignore. Do not exclude src/web, src/shared,
+# src/lib, src/util, src/types, prisma, or scripts — the Dashboard build imports them.
+
+# Git specific
+.git
+.gitignore
+
+# Node specific
+node_modules
+dist
+src/web/.next
+.next
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime / local data (exclude from image build context)
+downloads/
+logs/
+storage/
+
+# Docker specific
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Logs
+logs.log
+*.log
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# Env files (should be passed through compose)
+.env
+.env.*
+
+# Generated config files
+Lavalink/application.yml
+lavaNodesConfig.js
+
+# Don't include Lavalink build context in the Dashboard build context
+Lavalink/
+
+# Not imported by the Dashboard build. src/events and src/repositories stay:
+# the Dashboard typecheck follows BotClient into LavalinkManager and the stores.
+tests/
+docs/
+.github/
+.cursor/
+src/commands/
+src/botApi/
+src/workers/
+src/deploy/
