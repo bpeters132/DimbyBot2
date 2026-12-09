@@ -1,0 +1,16 @@
+---
+description: How to write a decision test — short, real code, core paths only
+alwaysApply: true
+---
+
+# Testing philosophies
+
+Tests are clean, thin, and effective. One file per behavior. One short case per distinct outcome. A case arranges only what it needs, acts once, and asserts one reply, status, or allow/deny. No novels. No area grab-bags that mix entry points.
+
+Static checks (`yarn typecheck`, `yarn lint`, Prettier) are the broad net. A test exists to catch wrong audio, wrong access, or corrupted playback state.
+
+Call the real command, handler, event, or policy function and the real helpers. Fake only Discord, Lavalink, Prisma, and the network. Do not mock our own helpers.
+
+Do not test the same behavior twice. A Dashboard action that only forwards to the Bot API is not a second decision. A helper gets a test only when it owns the decision and no entry-point case already asserts it. A pure policy with many inputs (the User media URL private-address deny) is one table. No browser or live-Discord end-to-end suite.
+
+`tests/commands/music/Skip.test.ts` is the entry-point shape. `tests/util/userMediaUrl.test.ts` is the policy-table shape.
