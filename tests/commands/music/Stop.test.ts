@@ -1,7 +1,38 @@
 import assert from "node:assert/strict"
-import { after, before, describe, it } from "node:test"
-import stop from "../../../src/commands/music/Stop.js"
-import { setPlayerSessionPersistenceDbForTests } from "../../../src/util/playerSessionPersistence.js"
+import { after, before, describe, it, mock } from "node:test"
+import {
+    getSessionClearEpochForTests,
+    setPlayerSessionPersistenceDbForTests,
+} from "../../../src/util/playerSessionPersistence.js"
+
+const localGuilds = new Set<string>()
+
+mock.module("../../../src/util/localPlayer.js", {
+    namedExports: {
+        getLocalPlayerState(guildId: string) {
+            if (!localGuilds.has(guildId)) return null
+            return {
+                isPlaying: true,
+                trackTitle: "local-track",
+                requesterId: "user-1",
+                startedAt: Date.now(),
+            }
+        },
+        stopLocalPlayer(_client: unknown, guildId: string) {
+            if (!localGuilds.has(guildId)) return false
+            localGuilds.delete(guildId)
+            return true
+        },
+        cancelPendingLocalPlay() {
+            /* no-op */
+        },
+        isPendingLocalPlay() {
+            return false
+        },
+    },
+})
+
+const { default: stop } = await import("../../../src/commands/music/Stop.js")
 import {
     resolveStopCommandReply,
     type StopCommandReplyFlags,
@@ -50,6 +81,7 @@ describe("stop", () => {
 
     after(() => {
         setPlayerSessionPersistenceDbForTests(null)
+        localGuilds.clear()
     })
 
     it("tells the user to run it in a server", async () => {
@@ -138,5 +170,23 @@ describe("stop", () => {
             createBotClientFake({ players: new Map([["guild-1", player]]) })
         )
         expectStopReply(calls, { ...idleFlags, lavalinkDestroyFailed: true })
+    })
+
+    it("deletes the leftover session row when stopping local with no Lavalink player", async () => {
+        const guildId = "guild-1"
+        const deletes: string[] = []
+        setPlayerSessionPersistenceDbForTests({
+            deletePlayerSession: async (id) => {
+                deletes.push(id)
+            },
+            upsertPlayerSession: async () => undefined,
+        })
+        localGuilds.add(guildId)
+        const epochBefore = getSessionClearEpochForTests(guildId)
+        const { interaction } = createSlashInteraction({ guild: serverGuild() })
+        await stop.execute(interaction, createBotClientFake())
+        assert.deepEqual(deletes, [guildId])
+        assert.equal(getSessionClearEpochForTests(guildId), epochBefore + 1)
+        assert.equal(localGuilds.has(guildId), false)
     })
 })

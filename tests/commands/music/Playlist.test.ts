@@ -290,15 +290,6 @@ describe("playlist replies", () => {
         assert.equal(embed.description, "**Favorites** — 1 track")
     })
 
-    it("lists a playlist with a plural track count", async () => {
-        seedPlaylist("Mix", [
-            { title: "One", uri: "https://example.com/one" },
-            { title: "Two", uri: "https://example.com/two" },
-        ])
-        const calls = await executePlaylist({ subcommand: "list" })
-        assert.equal(firstEmbed(calls).description, "**Mix** — 2 tracks")
-    })
-
     it("shows an empty playlist", async () => {
         seedPlaylist("Favorites")
         const calls = await executePlaylist({
@@ -602,20 +593,6 @@ describe("playlist replies", () => {
         assert.deepEqual(localTakeoverGuildIds, ["guild-1"])
     })
 
-    it("queues several tracks", async () => {
-        seedPlaylist("Favorites", [
-            { title: "One", uri: "https://example.com/one" },
-            { title: "Two", uri: "https://example.com/two" },
-        ])
-        const calls = await executePlaylist(
-            { subcommand: "play", options: { name: "Favorites" } },
-            (client) => {
-                putPlayer(client, queuePlayer())
-            }
-        )
-        assert.deepEqual(messageContents(calls), ["Queued 2 tracks from **Favorites**."])
-    })
-
     it("reports one unresolved track", async () => {
         seedPlaylist("Favorites", [
             { title: "Song", uri: "https://example.com/song" },
@@ -629,24 +606,6 @@ describe("playlist replies", () => {
         )
         assert.deepEqual(messageContents(calls), [
             "Queued 1 track from **Favorites**. 1 track could not be resolved.",
-        ])
-    })
-
-    it("reports several unresolved tracks", async () => {
-        seedPlaylist("Favorites", [
-            { title: "One", uri: "https://example.com/one" },
-            { title: "Two", uri: "https://example.com/two" },
-            { title: "Secret", uri: "http://localhost/a.mp3" },
-            { title: "Local", uri: "http://127.0.0.1/b.mp3" },
-        ])
-        const calls = await executePlaylist(
-            { subcommand: "play", options: { name: "Favorites" } },
-            (client) => {
-                putPlayer(client, queuePlayer())
-            }
-        )
-        assert.deepEqual(messageContents(calls), [
-            "Queued 2 tracks from **Favorites**. 2 tracks could not be resolved.",
         ])
     })
 

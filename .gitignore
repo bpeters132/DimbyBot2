@@ -33,6 +33,7 @@ downloads/
 !.cursor/rules/
 .cursor/rules/*
 !.cursor/rules/tests-before-commit.mdc
+!.cursor/rules/testing-philosophies.mdc
 
 # VSCode
 .vscode/

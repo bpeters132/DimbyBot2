@@ -57,16 +57,17 @@ Bring-up, Compose, and Node-on-host details: [README.md](README.md).
 
 ## Testing
 
-Typecheck, lint, Prettier, and tests apply to **both** the Bot and the Dashboard.
+Typecheck, lint, Prettier, and tests apply to **both** the Bot and the Dashboard. Static checks are the broad net. A test catches wrong audio, wrong access, or corrupted playback state. [ADR 0009](docs/adr/0009-entry-point-tests-and-commit-gate.md) is the commit gate. [ADR 0012](docs/adr/0012-thin-core-path-tests.md) is which behaviors get a test.
 
 `yarn test` runs before every commit. The Husky `pre-commit` hook blocks the commit, and the CI validate job runs the same script on pull requests and on `main` (image build and push stay on `main` and `workflow_dispatch`). Do not commit when the suite is red, and do not skip the hook.
 
-A new feature ships with a unit test in the same change: one assertion per distinct reply, status, or security decision of a slash command, Discord or Lavalink event, Bot API handler, Dashboard action, background job, or helper. A change to an existing feature, a bug fix, or a security fix adds or updates the assertion that would have failed on the old behavior. A refactor that does not change a reply, status, or security decision does not require a test edit.
+A new test is required only for a new core-path outcome: a slash command, Discord or Lavalink event, Bot API handler, or Dashboard action whose decision changes playback, who may do it, or saved state that playback or access reads back (playlists, player sessions, the control channel, and the permission snapshot that gates play). One file per behavior. One short case per distinct outcome. Call the real function and the real helpers. Fake only Discord, Lavalink, Prisma, and the network. A helper is tested only when it owns that decision and no entry-point case already asserts it. A pure policy with many inputs is one table. There is no browser or live-Discord end-to-end suite.
+
+A bug fix or security fix on a core path updates the case that would have failed on the old behavior. A refactor that does not change a reply, status, or security decision does not require a test edit. Do not add a test for Upload Alerts, Countdowns, Discord log forward, downloads, display-only commands, or a Dashboard action that only maps a Bot API response.
 
 - Put `*.test.ts` under `tests/`, mirroring the source path (`src/commands/music/Skip.ts` → `tests/commands/music/Skip.test.ts`). Dashboard tests go in `tests/web/`. Shared fakes live in `tests/test-support/`. Do not place tests next to production files.
-- Style: Node `node:test` + `tsx` + `node:assert/strict`.
-- New features get tests. Touching untested modules should add tests. Do not skip the Dashboard because a suite is thin.
-- Dashboard tests are unit tests of `server/` / `lib/` / shared helpers, not a React Testing Library suite unless asked.
+- Style: Node `node:test` + `tsx` + `node:assert/strict`. Cases stay short. `Skip.test.ts` is the entry-point shape.
+- Dashboard tests are decision tests of `server/` and `lib/` helpers that decide access or playback, not a React Testing Library suite unless asked.
 - `yarn test:bot` runs `tests/` except `tests/web/`. `yarn test:web` uses the Dashboard tsconfig so `@/*` and `@/shared/*` resolve.
 
 ## Pull requests
