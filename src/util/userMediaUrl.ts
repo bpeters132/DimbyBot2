@@ -315,13 +315,28 @@ export function checkedPublicAddress(address: string): string | null {
 /**
  * DNS callback that returns only `address`. Node calls this instead of resolving
  * the request hostname again, so the socket uses the address the preflight checked.
+ *
+ * Since Node 20, `http.request` / `https.request` default `autoSelectFamily` to true
+ * and call `lookup` with `{ all: true }`. That form must answer with a one-entry
+ * address list. The legacy `(err, address, family)` answer makes the socket throw
+ * `Invalid IP address: undefined` before it connects, which fails every media preflight.
+ * When `all` is not set, the legacy answer is still required.
  */
 export function userMediaPinnedLookup(address: string): LookupFunction {
     const pinned = checkedPublicAddress(address)
     const family = pinned != null && isIP(pinned) === 6 ? 6 : 4
-    return (_hostname, _options, callback) => {
+    return (_hostname, options, callback) => {
+        const all = typeof options === "object" && options !== null && options.all === true
         if (pinned == null) {
+            if (all) {
+                callback(new Error("refusing non-public user-media address"), [])
+                return
+            }
             callback(new Error("refusing non-public user-media address"), "", 4)
+            return
+        }
+        if (all) {
+            callback(null, [{ address: pinned, family }])
             return
         }
         callback(null, pinned, family)
