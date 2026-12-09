@@ -194,6 +194,39 @@ describe("user-media DNS pinning", () => {
         assert.deepEqual(seen, ["1.1.1.1"])
     })
 
+    it("answers Node's all:true lookup with one pinned address", async () => {
+        const lookup = userMediaPinnedLookup("1.1.1.1")
+        const listed = await new Promise<unknown>((resolve, reject) => {
+            lookup("cdn.example", { all: true }, (err, found) => {
+                if (err) reject(err)
+                else resolve(found)
+            })
+        })
+        assert.deepEqual(listed, [{ address: "1.1.1.1", family: 4 }])
+
+        const single = await new Promise<{ address: unknown; family: unknown }>(
+            (resolve, reject) => {
+                lookup("cdn.example", { all: false }, (err, found, foundFamily) => {
+                    if (err) reject(err)
+                    else resolve({ address: found, family: foundFamily })
+                })
+            }
+        )
+        assert.deepEqual(single, { address: "1.1.1.1", family: 4 })
+
+        const v6 = await new Promise<unknown>((resolve, reject) => {
+            userMediaPinnedLookup("2001:4860:4860::8888")(
+                "cdn.example",
+                { all: true },
+                (err, found) => {
+                    if (err) reject(err)
+                    else resolve(found)
+                }
+            )
+        })
+        assert.deepEqual(v6, [{ address: "2001:4860:4860::8888", family: 6 }])
+    })
+
     it("rejects IPv6 ULA, link-local, and IPv4-mapped private answers", async () => {
         for (const address of ["fd00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:a00:1"]) {
             let fetched = false
