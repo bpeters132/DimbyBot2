@@ -19,6 +19,8 @@ services:
         environment:
             - NODE_ENV=production
             - PORT=3000
+            # Entrypoint forces this again: Docker replaces HOSTNAME with the container id.
+            - HOSTNAME=0.0.0.0
             # Prefer DATABASE_URL from project .env (CI deploy always writes it; password URL-encoded there).
             # POSTGRES_* are passed so web-entrypoint.sh can build DATABASE_URL at runtime if compose interpolation is empty.
             - DATABASE_URL=${DATABASE_URL}

@@ -1,7 +1,9 @@
 #!/bin/sh
 set -e
 export PORT="${PORT:-3000}"
-export HOSTNAME="${HOSTNAME:-0.0.0.0}"
+# Docker sets HOSTNAME to the container id before this script runs. Next standalone
+# binds that name, so ${HOSTNAME:-0.0.0.0} left the server off 127.0.0.1 and 0.0.0.0.
+export HOSTNAME=0.0.0.0
 # Compose sometimes passes an empty DATABASE_URL when .env interpolation differs from the bot service.
 # If unset, build the same in-stack URL the bot uses (postgres-db:5432 on the internal network).
 if [ -z "${DATABASE_URL:-}" ] && [ -n "${POSTGRES_USER:-}" ] && [ -n "${POSTGRES_DB:-}" ]; then
