@@ -46,6 +46,8 @@ USER webuser
 
 ENV NODE_ENV=production
 ENV PORT=3000
+# Runtime Docker still injects HOSTNAME=<container id>. web-entrypoint.sh overwrites it.
+ENV HOSTNAME=0.0.0.0
 
 EXPOSE 3000
 
