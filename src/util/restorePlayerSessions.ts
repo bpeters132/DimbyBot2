@@ -13,6 +13,10 @@ import { getDiscordErrorCode } from "./discordErrorDetails.js"
 import { getGuildSettings } from "./saveControlChannel.js"
 import { getLocalPlayerState, isPendingLocalPlay } from "./localPlayer.js"
 import { ensurePlayerConnected } from "./musicManager.js"
+import {
+    guildIdsWithLiveQueue,
+    recoverLivePlayersAfterUnresumedNodeConnect,
+} from "./recoverLivePlayersAfterNodeConnect.js"
 import { startPlaybackIfNeeded } from "./startPlaybackIfNeeded.js"
 import {
     cancelPendingPlayerSessionSaveForGuild,
@@ -554,7 +558,12 @@ export async function tryRestorePlayerSessionsOnLavalinkConnect(client: BotClien
     if (!discordReady || restoreInFlight) return
     restoreInFlight = true
     try {
+        // Snapshot before restore: first boot has no live queues, reconnect does.
+        const liveGuildIds = guildIdsWithLiveQueue(client)
         await restorePlayerSessions(client)
+        // Restore skips guilds whose client player still holds a queue. After an
+        // unresumed Lavalink reconnect that queue is only in memory — start it again.
+        await recoverLivePlayersAfterUnresumedNodeConnect(client, liveGuildIds)
     } finally {
         restoreInFlight = false
     }
