@@ -156,6 +156,10 @@ services:
             - YOUTUBE_PUBSUB_CALLBACK_URL=${YOUTUBE_PUBSUB_CALLBACK_URL:-}
             - YOUTUBE_PUBSUB_HUB_SECRET=${YOUTUBE_PUBSUB_HUB_SECRET:-}
             - YOUTUBE_DATA_API_KEY=${YOUTUBE_DATA_API_KEY:-}
+            # /movienight: see .env.example. Unset turns the command off.
+            - MOVIE_NIGHT_PUBLIC_URL=${MOVIE_NIGHT_PUBLIC_URL:-}
+            - MOVIE_NIGHT_API_URL=${MOVIE_NIGHT_API_URL:-}
+            - MOVIE_NIGHT_BOT_TOKEN=${MOVIE_NIGHT_BOT_TOKEN:-}
             # Prefer DATABASE_URL from project .env (password URL-encoded). Fallback builds from POSTGRES_*.
             - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-db:5432/${POSTGRES_DB}}
         # Named volumes: persist across `compose up`/`down` (no -v). CI deploy uses this file only;

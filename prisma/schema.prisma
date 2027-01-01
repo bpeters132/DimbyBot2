@@ -130,6 +130,43 @@ model Countdown {
   @@index([guildId], name: "Countdown_guildId_idx")
 }
 
+/// A server's defaults for `/movienight`.
+model MovieNightSettings {
+  guildId       String  @id
+  channelId     String?
+  timeZone      String?
+  mentionRoleId String?
+}
+
+enum MovieNightStatus {
+  scheduled
+  open
+  ended
+  cancelled
+  failed
+}
+
+/// One watch party. Host links are never stored; the Bot asks Almighty Movie Night for them.
+model MovieNight {
+  id                    Int              @id @default(autoincrement())
+  guildId               String
+  channelId             String
+  name                  String
+  /// Null when the host picks the film in the room.
+  mediaId               String?
+  mediaLabel            String?
+  startsAt              DateTime
+  createdBy             String
+  hostUserIds           String[]
+  status                MovieNightStatus @default(scheduled)
+  roomId                String?
+  noticeMessageId       String?
+  announcementMessageId String?
+  createdAt             DateTime         @default(now())
+
+  @@index([status, startsAt])
+  @@index([guildId])
+}
 model User {
   id            String    @id
   name          String

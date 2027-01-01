@@ -250,6 +250,9 @@ jobs:
                   YOUTUBE_PUBSUB_CALLBACK_URL: ${{ secrets.YOUTUBE_PUBSUB_CALLBACK_URL }}
                   YOUTUBE_PUBSUB_HUB_SECRET: ${{ secrets.YOUTUBE_PUBSUB_HUB_SECRET }}
                   YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+                  MOVIE_NIGHT_PUBLIC_URL: ${{ secrets.MOVIE_NIGHT_PUBLIC_URL }}
+                  MOVIE_NIGHT_API_URL: ${{ secrets.MOVIE_NIGHT_API_URL }}
+                  MOVIE_NIGHT_BOT_TOKEN: ${{ secrets.MOVIE_NIGHT_BOT_TOKEN }}
                   LAVALINK_SPOTIFY_ENABLED: ${{ secrets.LAVALINK_SPOTIFY_ENABLED }}
                   LAVALINK_SPOTIFY_CLIENT_ID: ${{ secrets.LAVALINK_SPOTIFY_CLIENT_ID }}
                   LAVALINK_SPOTIFY_CLIENT_SECRET: ${{ secrets.LAVALINK_SPOTIFY_CLIENT_SECRET }}
@@ -319,6 +322,9 @@ jobs:
                       printf 'YOUTUBE_PUBSUB_CALLBACK_URL=%s\n' "${YOUTUBE_PUBSUB_CALLBACK_URL:-}"
                       printf 'YOUTUBE_PUBSUB_HUB_SECRET=%s\n' "${YOUTUBE_PUBSUB_HUB_SECRET:-}"
                       printf 'YOUTUBE_DATA_API_KEY=%s\n' "${YOUTUBE_DATA_API_KEY:-}"
+                      printf 'MOVIE_NIGHT_PUBLIC_URL=%s\n' "${MOVIE_NIGHT_PUBLIC_URL:-}"
+                      printf 'MOVIE_NIGHT_API_URL=%s\n' "${MOVIE_NIGHT_API_URL:-}"
+                      printf 'MOVIE_NIGHT_BOT_TOKEN=%s\n' "${MOVIE_NIGHT_BOT_TOKEN:-}"
                       printf 'LAVALINK_SPOTIFY_ENABLED=%s\n' "$LAVALINK_SPOTIFY_ENABLED"
                       printf 'LAVALINK_SPOTIFY_CLIENT_ID=%s\n' "$LAVALINK_SPOTIFY_CLIENT_ID"
                       printf 'LAVALINK_SPOTIFY_CLIENT_SECRET=%s\n' "$LAVALINK_SPOTIFY_CLIENT_SECRET"

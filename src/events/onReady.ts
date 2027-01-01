@@ -3,6 +3,7 @@ import type BotClient from "../lib/BotClient.js"
 import { attachDiscordLogForwarding } from "../util/discordLogForward.js"
 import { refreshAllControlMessages } from "./handlers/handleControlChannel.js"
 import { updateAllCountdowns } from "../util/countdownUpdater.js"
+import { startMovieNightScheduler } from "../util/movieNightScheduler.js"
 import { startYoutubeUploadMonitor } from "../util/youtubeUploadMonitor.js"
 import { markDiscordReadyForPlayerRestore } from "../util/restorePlayerSessions.js"
 
@@ -40,6 +41,8 @@ export default async (client: BotClient) => {
                 client.error("[onReady] updateAllCountdowns interval failed:", err)
             )
         }, 60 * 1000)
+
+        startMovieNightScheduler(client)
 
         try {
             startYoutubeUploadMonitor(client, client)

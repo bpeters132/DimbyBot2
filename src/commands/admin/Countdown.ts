@@ -11,6 +11,7 @@ import { isValidHttpUrl } from "../../shared/http-url.js"
 import { buildCountdownEmbed } from "../../util/countdownEmbed.js"
 import { formatCountdownDuration } from "../../util/formatCountdownDuration.js"
 import { parseEventDateTime } from "../../util/parseEventDateTime.js"
+import { TIME_ZONE_CHOICES } from "../../util/timeZoneChoices.js"
 import {
     addCountdown,
     getCountdown,
@@ -60,22 +61,7 @@ export default {
                         .setName("timezone")
                         .setDescription("Time zone for date/time (defaults to UTC)")
                         .setRequired(false)
-                        .addChoices(
-                            { name: "UTC", value: "UTC" },
-                            { name: "US Eastern", value: "America/New_York" },
-                            { name: "US Central", value: "America/Chicago" },
-                            { name: "US Mountain", value: "America/Denver" },
-                            { name: "US Pacific", value: "America/Los_Angeles" },
-                            { name: "US Alaska", value: "America/Anchorage" },
-                            { name: "US Hawaii", value: "Pacific/Honolulu" },
-                            { name: "UK (London)", value: "Europe/London" },
-                            { name: "Central Europe (Paris)", value: "Europe/Paris" },
-                            { name: "Eastern Europe (Athens)", value: "Europe/Athens" },
-                            { name: "India (Kolkata)", value: "Asia/Kolkata" },
-                            { name: "China (Shanghai)", value: "Asia/Shanghai" },
-                            { name: "Japan (Tokyo)", value: "Asia/Tokyo" },
-                            { name: "Australia (Sydney)", value: "Australia/Sydney" }
-                        )
+                        .addChoices(...TIME_ZONE_CHOICES)
                 )
                 .addIntegerOption((opt) =>
                     opt
