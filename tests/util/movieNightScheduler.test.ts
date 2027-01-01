@@ -214,10 +214,13 @@ describe("movie nights that close while the bot is posting", () => {
         assert.match(fake.edits.at(-1)?.text ?? "", /has ended/)
     })
 
-    it("closes an announcement posted after the night was read", async () => {
+    it("closes an announcement posted after the night was read, without reading again", async () => {
         const stale = makeNight({ status: "open", roomId: "room-1" })
         useNights({ ...stale, announcementMessageId: "post" })
         useMovieNightApi(() => openRoom)
+        mock.method(movieNightDb, "getNight", async () => {
+            throw new Error("database is down")
+        })
         const { client, edits } = discord()
 
         await finishNight(client, stale)

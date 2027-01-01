@@ -181,8 +181,10 @@ async function announce(client: BotClient, night: MovieNight, room: MovieNightRo
         const message = await channel.send(
             announcementMessage(night, room, settings?.mentionRoleId ?? null)
         )
-        await movieNightDb.updateNight(night.id, { announcementMessageId: message.id })
-        await closePostIfOver(client, night.id, message.id)
+        const saved = await movieNightDb.updateNight(night.id, {
+            announcementMessageId: message.id,
+        })
+        await closePostIfOver(client, saved, message.id)
     } catch (error: unknown) {
         client.warn(`[movie-night] Could not announce #${night.id}: ${errorText(error)}`)
         await sendDm(
@@ -248,25 +250,25 @@ async function closeNight(
     from: "scheduled" | "open",
     to: ClosedStatus
 ): Promise<boolean> {
-    if (!(await movieNightDb.moveNight(night.id, from, to))) return false
-    // Read again, because its post may have gone up since `night` was read.
-    const closed = (await movieNightDb.getNight(night.id)) ?? night
+    // Use the row this returns, because the post may have gone up since `night` was read. A separate
+    // read could fail after the change, and nothing looks at a closed night again.
+    const closed = await movieNightDb.moveNight(night.id, from, to)
+    if (!closed) return false
     const messageId = from === "open" ? closed.announcementMessageId : closed.noticeMessageId
     await editPost(client, closed, messageId, closedMessage(closed, to))
     return true
 }
 
 /**
- * Takes down a post that went up while its night was closing. Call it after saving the message
- * id: {@link closeNight} changes the status before reading the id, so one of the two sees it.
+ * Takes down a post that went up while its night was closing. Pass the night as returned by saving
+ * the message id: {@link closeNight} gets the id from its own save, so one of the two sees both.
  */
 export async function closePostIfOver(
     client: BotClient,
-    nightId: number,
+    night: MovieNight,
     messageId: string | null
 ): Promise<void> {
-    const night = await movieNightDb.getNight(nightId)
-    if (!night || night.status === "scheduled" || night.status === "open") return
+    if (night.status === "scheduled" || night.status === "open") return
     await editPost(client, night, messageId, closedMessage(night, night.status))
 }
 
@@ -279,7 +281,9 @@ export async function refreshAnnouncement(
     const settings = await movieNightDb.getSettings(night.guildId)
     const message = announcementMessage(night, room, settings?.mentionRoleId ?? null)
     await editPost(client, night, night.announcementMessageId, message)
-    await closePostIfOver(client, night.id, night.announcementMessageId)
+    // It may have ended during the edit, which would have put the link back.
+    const current = await movieNightDb.getNight(night.id)
+    if (current) await closePostIfOver(client, current, night.announcementMessageId)
 }
 
 async function editPost(

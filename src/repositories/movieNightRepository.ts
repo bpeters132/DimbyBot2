@@ -84,24 +84,26 @@ export const movieNightDb = {
         return getPrismaClient().movieNight.findMany({ where: { status: "open" } })
     },
 
-    async updateNight(id: number, changes: MovieNightChanges): Promise<void> {
-        await getPrismaClient().movieNight.update({ where: { id }, data: changes })
+    /** @returns the night as saved, with the status it had at that moment. */
+    async updateNight(id: number, changes: MovieNightChanges): Promise<MovieNight> {
+        return getPrismaClient().movieNight.update({ where: { id }, data: changes })
     },
 
     /**
      * Moves a night from one state to another.
-     * @returns false when it was no longer in `from`, so only one caller acts on each change.
+     * @returns the night as saved, with the message ids it had at that moment, or null when it was
+     * no longer in `from`, so only one caller acts on each change.
      */
     async moveNight(
         id: number,
         from: MovieNightStatus,
         to: MovieNightStatus,
         changes: MovieNightChanges = {}
-    ): Promise<boolean> {
-        const result = await getPrismaClient().movieNight.updateMany({
+    ): Promise<MovieNight | null> {
+        const [moved] = await getPrismaClient().movieNight.updateManyAndReturn({
             where: { id, status: from },
             data: { ...changes, status: to },
         })
-        return result.count > 0
+        return moved ?? null
     },
 }

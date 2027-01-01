@@ -456,8 +456,8 @@ async function handleSchedule(
     )
     try {
         const notice = await channel.send(noticeMessage(night))
-        await movieNightDb.updateNight(night.id, { noticeMessageId: notice.id })
-        await closePostIfOver(client, night.id, notice.id)
+        const saved = await movieNightDb.updateNight(night.id, { noticeMessageId: notice.id })
+        await closePostIfOver(client, saved, notice.id)
     } catch (error: unknown) {
         client.warn(`[movie-night] Could not post notice #${night.id}: ${errorText(error)}`)
         await cancelNight(client, night)

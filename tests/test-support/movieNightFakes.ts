@@ -57,7 +57,7 @@ export function useNights(...nights: MovieNight[]): MovieNight[] {
         nights.filter((night) => night.status === "open").map((night) => ({ ...night }))
     )
     mock.method(movieNightDb, "updateNight", async (id: number, changes: Partial<MovieNight>) => {
-        Object.assign(find(id) ?? {}, changes)
+        return { ...Object.assign(find(id) ?? {}, changes) }
     })
     mock.method(
         movieNightDb,
@@ -69,9 +69,8 @@ export function useNights(...nights: MovieNight[]): MovieNight[] {
             changes: Partial<MovieNight> = {}
         ) => {
             const night = find(id)
-            if (night?.status !== from) return false
-            Object.assign(night, changes, { status: to })
-            return true
+            if (night?.status !== from) return null
+            return { ...Object.assign(night, changes, { status: to }) }
         }
     )
     return nights

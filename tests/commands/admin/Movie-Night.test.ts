@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { afterEach, describe, it, mock } from "node:test"
 import type { AutocompleteInteraction } from "discord.js"
 import movieNight from "../../../src/commands/admin/Movie-Night.js"
-import { movieNightDb } from "../../../src/repositories/movieNightRepository.js"
+import { movieNightDb, type MovieNight } from "../../../src/repositories/movieNightRepository.js"
 import {
     createBotClientFake,
     createSlashInteraction,
@@ -89,7 +89,8 @@ describe("/movienight access", () => {
 })
 
 describe("/movienight schedule", () => {
-    it("closes the notice when the night is cancelled while it is posting", async () => {
+    /** Schedules a night. `during` runs while its notice is on its way. */
+    async function schedule(during: (night: MovieNight) => void = () => undefined) {
         const night = makeNight({ noticeMessageId: null })
         useNights(night)
         useMovieNightApi(() => openRoom)
@@ -100,7 +101,7 @@ describe("/movienight schedule", () => {
             isDMBased: () => false,
             permissionsFor: () => ({ has: () => true }),
             send: async () => {
-                night.status = "cancelled"
+                during(night)
                 return { id: "notice-1" }
             },
             messages: {
@@ -109,20 +110,38 @@ describe("/movienight schedule", () => {
                 },
             },
         }
-        const { interaction } = createSlashInteraction({
+        const { interaction, calls } = createSlashInteraction({
             guild: { id: GUILD },
             subcommand: "schedule",
             options: { date: "2099-01-01", time: "20:00" },
         })
-
         await movieNight.execute(
             interaction,
             createBotClientFake({
                 extra: { user: { id: "1" }, channels: { fetch: async () => channel } },
             })
         )
+        return { night, edits, reply: messageContents(calls).join("\n") }
+    }
+
+    it("closes the notice when the night is cancelled while it is posting", async () => {
+        const { edits } = await schedule((night) => {
+            night.status = "cancelled"
+        })
 
         assert.equal(edits[0]?.id, "notice-1")
         assert.match(edits[0]?.text ?? "", /Cancelled/)
+    })
+
+    it("keeps the night when the database cannot be read after the notice is saved", async () => {
+        const { night, edits, reply } = await schedule(() => {
+            mock.method(movieNightDb, "getNight", async () => {
+                throw new Error("database is down")
+            })
+        })
+
+        assert.deepEqual([night.status, night.noticeMessageId], ["scheduled", "notice-1"])
+        assert.equal(edits.length, 0)
+        assert.match(reply, /^Scheduled/)
     })
 })
