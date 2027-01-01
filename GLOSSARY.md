@@ -16,6 +16,20 @@ _Avoid_: portal, control panel, web app (as a second name)
 The Bot’s HTTP and WebSocket surface that the Dashboard calls. Not Discord’s API.
 _Avoid_: dashboard API, backend API, web API
 
+## Movie nights
+
+**Movie night**:
+A watch party the Bot schedules or opens in an Almighty Movie Night room, for one Discord server.
+_Avoid_: event, session, party, stream
+
+**Host link**:
+The private link that gives control of a Movie night's room. The Bot sends it by direct message or a private reply, and never posts, stores, or logs it.
+_Avoid_: admin link, room link
+
+**Viewer link**:
+The link in the channel announcement that lets people join and watch. It carries the room code.
+_Avoid_: invite, room link
+
 ## Contribution
 
 **Source PR**:
