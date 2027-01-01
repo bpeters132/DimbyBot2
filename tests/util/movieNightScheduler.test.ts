@@ -228,20 +228,42 @@ describe("movie nights that close while the bot is posting", () => {
         assert.equal(edits[0]?.id, "post")
     })
 
+    const { room } = openRoom.body as { room: MovieNightRoom }
+    const announced = makeNight({
+        status: "open",
+        roomId: "room-1",
+        announcementMessageId: "post",
+    })
+
     it("does not leave a live link when a film change overlaps the end", async () => {
-        const open = makeNight({
-            status: "open",
-            roomId: "room-1",
-            announcementMessageId: "post",
-        })
-        useNights({ ...open, status: "ended" })
+        useNights({ ...announced })
         useMovieNightApi(() => openRoom)
         const { client, edits } = discord()
+        let ending: Promise<void> | undefined
+        // The night ends after the film change has seen it open, and before its edit.
+        mock.method(movieNightDb, "getSettings", async (): Promise<null> => {
+            ending = finishNight(client, announced)
+            await new Promise((resolve) => setImmediate(resolve))
+            return null
+        })
 
-        const { room } = openRoom.body as { room: MovieNightRoom }
-        await refreshAnnouncement(client, open, room)
+        await refreshAnnouncement(client, announced.id, room)
+        await ending
 
         assert.match(edits.at(-1)?.text ?? "", /has ended/)
+    })
+
+    it("leaves the post alone when a film change cannot read the night", async () => {
+        useNights({ ...announced, status: "ended" })
+        useMovieNightApi(() => openRoom)
+        mock.method(movieNightDb, "getNight", async () => {
+            throw new Error("database is down")
+        })
+        const { client, edits } = discord()
+
+        await refreshAnnouncement(client, announced.id, room)
+
+        assert.equal(edits.length, 0)
     })
 
     it("ends the room when the opened night cannot be saved", async () => {

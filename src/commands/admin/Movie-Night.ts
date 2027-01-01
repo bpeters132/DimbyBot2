@@ -8,6 +8,7 @@ import {
     type AutocompleteInteraction,
     type ChatInputCommandInteraction,
     type GuildTextBasedChannel,
+    type Message,
     type SlashCommandSubcommandBuilder,
 } from "discord.js"
 import type BotClient from "../../lib/BotClient.js"
@@ -454,14 +455,23 @@ async function handleSchedule(
     const night = await movieNightDb.createNight(
         newNight(interaction, guildId, channel.id, media, startsAt)
     )
+    let notice: Message | undefined
     try {
-        const notice = await channel.send(noticeMessage(night))
+        notice = await channel.send(noticeMessage(night))
         const saved = await movieNightDb.updateNight(night.id, { noticeMessageId: notice.id })
         await closePostIfOver(client, saved, notice.id)
     } catch (error: unknown) {
         client.warn(`[movie-night] Could not post notice #${night.id}: ${errorText(error)}`)
         await cancelNight(client, night)
-        throw new UserError(`I could not post in <#${channel.id}>, so nothing was scheduled.`)
+        // Its id was not saved, so nothing else can take it down.
+        await notice?.delete().catch((deleteError: unknown) => {
+            client.warn(
+                `[movie-night] Could not delete notice #${night.id}: ${errorText(deleteError)}`
+            )
+        })
+        throw new UserError(
+            `I could not finish posting in <#${channel.id}>, so nothing was scheduled.`
+        )
     }
     return interaction.editReply({
         content: [
@@ -563,9 +573,8 @@ async function handleChange(
     const media = await pickMedia(interaction)
     if (!media) throw new UserError("Choose a title.")
     const room = await withRoom(client, night, (roomId) => changeMovieNightTitle(roomId, media.id))
-    const changes = { mediaId: media.id, mediaLabel: media.label }
-    await movieNightDb.updateNight(night.id, changes)
-    await refreshAnnouncement(client, { ...night, ...changes }, room)
+    await movieNightDb.updateNight(night.id, { mediaId: media.id, mediaLabel: media.label })
+    await refreshAnnouncement(client, night.id, room)
     const label = escapeMarkdown(media.label)
     return interaction.editReply({
         content: room.playing

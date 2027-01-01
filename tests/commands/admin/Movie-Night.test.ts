@@ -96,13 +96,19 @@ describe("/movienight schedule", () => {
         useMovieNightApi(() => openRoom)
         mock.method(movieNightDb, "createNight", async () => ({ ...night }))
         const edits: { id: string; text: string }[] = []
+        const deleted: string[] = []
         const channel = {
             isTextBased: () => true,
             isDMBased: () => false,
             permissionsFor: () => ({ has: () => true }),
             send: async () => {
                 during(night)
-                return { id: "notice-1" }
+                return {
+                    id: "notice-1",
+                    delete: async () => {
+                        deleted.push("notice-1")
+                    },
+                }
             },
             messages: {
                 edit: async (id: string, message: unknown) => {
@@ -121,8 +127,20 @@ describe("/movienight schedule", () => {
                 extra: { user: { id: "1" }, channels: { fetch: async () => channel } },
             })
         )
-        return { night, edits, reply: messageContents(calls).join("\n") }
+        return { night, edits, deleted, reply: messageContents(calls).join("\n") }
     }
+
+    it("removes the notice when its id cannot be saved", async () => {
+        const { night, deleted, reply } = await schedule(() => {
+            mock.method(movieNightDb, "updateNight", async () => {
+                throw new Error("database is down")
+            })
+        })
+
+        assert.equal(night.status, "cancelled")
+        assert.deepEqual(deleted, ["notice-1"])
+        assert.match(reply, /nothing was scheduled/)
+    })
 
     it("closes the notice when the night is cancelled while it is posting", async () => {
         const { edits } = await schedule((night) => {

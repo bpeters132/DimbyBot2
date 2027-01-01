@@ -1,6 +1,7 @@
 import type { GuildTextBasedChannel } from "discord.js"
 import type BotClient from "../lib/BotClient.js"
 import { movieNightDb, type MovieNight } from "../repositories/movieNightRepository.js"
+import { createGuildAsyncChain } from "./guildAsyncChain.js"
 import {
     createMovieNightRoom,
     endMovieNightRoom,
@@ -31,6 +32,8 @@ let sweeping = false
 const failingSince = new Map<number, number>()
 /** Nights this process has tried to announce. One try each, so a failure cannot repeat pings. */
 const announceTried = new Set<number>()
+/** Per night, so a film change cannot put the link back after the closing edit. */
+const withPostLock = createGuildAsyncChain()
 
 /** Test-only: forget failures and announcements from earlier sweeps. */
 export function resetMovieNightSchedulerForTests(): void {
@@ -255,7 +258,9 @@ async function closeNight(
     const closed = await movieNightDb.moveNight(night.id, from, to)
     if (!closed) return false
     const messageId = from === "open" ? closed.announcementMessageId : closed.noticeMessageId
-    await editPost(client, closed, messageId, closedMessage(closed, to))
+    await withPostLock(String(night.id), () =>
+        editPost(client, closed, messageId, closedMessage(closed, to))
+    )
     return true
 }
 
@@ -272,18 +277,27 @@ export async function closePostIfOver(
     await editPost(client, night, messageId, closedMessage(night, night.status))
 }
 
-/** Shows a changed film in the announcement. */
+/**
+ * Shows a changed film in the announcement. Call it after saving the film. A failure is only
+ * logged, because the film has already changed.
+ */
 export async function refreshAnnouncement(
     client: BotClient,
-    night: MovieNight,
+    nightId: number,
     room: MovieNightRoom
 ): Promise<void> {
-    const settings = await movieNightDb.getSettings(night.guildId)
-    const message = announcementMessage(night, room, settings?.mentionRoleId ?? null)
-    await editPost(client, night, night.announcementMessageId, message)
-    // It may have ended during the edit, which would have put the link back.
-    const current = await movieNightDb.getNight(night.id)
-    if (current) await closePostIfOver(client, current, night.announcementMessageId)
+    try {
+        await withPostLock(String(nightId), async () => {
+            // If it ends after this read, the closing edit waits for this one and lands last.
+            const night = await movieNightDb.getNight(nightId)
+            if (night?.status !== "open") return
+            const settings = await movieNightDb.getSettings(night.guildId)
+            const message = announcementMessage(night, room, settings?.mentionRoleId ?? null)
+            await editPost(client, night, night.announcementMessageId, message)
+        })
+    } catch (error: unknown) {
+        client.warn(`[movie-night] Could not refresh the post for #${nightId}: ${errorText(error)}`)
+    }
 }
 
 async function editPost(
