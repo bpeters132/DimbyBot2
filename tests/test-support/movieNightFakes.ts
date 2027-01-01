@@ -39,9 +39,15 @@ export function useNights(...nights: MovieNight[]): MovieNight[] {
         timeZone: "UTC",
         mentionRoleId: "700",
     }))
-    mock.method(movieNightDb, "getNight", async (id: number) => find(id) ?? null)
+    // Copies, like the real rows: a caller must not see later changes.
+    mock.method(movieNightDb, "getNight", async (id: number) => {
+        const night = find(id)
+        return night ? { ...night } : null
+    })
     mock.method(movieNightDb, "listForGuild", async (guildId: string, statuses: string[]) =>
-        nights.filter((night) => night.guildId === guildId && statuses.includes(night.status))
+        nights
+            .filter((night) => night.guildId === guildId && statuses.includes(night.status))
+            .map((night) => ({ ...night }))
     )
     mock.method(movieNightDb, "listDue", async (now: Date) =>
         nights

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
-import { afterEach, describe, it } from "node:test"
+import { afterEach, describe, it, mock } from "node:test"
+import { movieNightDb, type MovieNight } from "../../src/repositories/movieNightRepository.js"
+import type { MovieNightRoom } from "../../src/util/movieNightClient.js"
 import {
+    finishNight,
+    openNightNow,
+    refreshAnnouncement,
     resetMovieNightSchedulerForTests,
     sweepMovieNights,
 } from "../../src/util/movieNightScheduler.js"
@@ -22,7 +27,13 @@ afterEach(() => {
     resetMovieNightSchedulerForTests()
 })
 
-function discord(options: { dmsBlocked?: boolean } = {}) {
+type DiscordOptions = {
+    dmsBlocked?: boolean
+    /** Runs while a message is on its way, to act as another admin. */
+    during?: (what: "dm" | "post" | "edit") => Promise<void> | void
+}
+
+function discord(options: DiscordOptions = {}) {
     const dms: { userId: string; text: string }[] = []
     const posts: string[] = []
     const edits: { id: string; text: string }[] = []
@@ -31,11 +42,13 @@ function discord(options: { dmsBlocked?: boolean } = {}) {
         isDMBased: () => false,
         send: async (message: unknown) => {
             posts.push(JSON.stringify(message))
+            await options.during?.("post")
             return { id: `post-${posts.length}` }
         },
         messages: {
             edit: async (id: string, message: unknown) => {
                 edits.push({ id, text: JSON.stringify(message) })
+                await options.during?.("edit")
             },
         },
     }
@@ -46,6 +59,7 @@ function discord(options: { dmsBlocked?: boolean } = {}) {
                 send: async (userId: string, message: { content: string }) => {
                     if (options.dmsBlocked) throw new Error("Cannot send messages to this user")
                     dms.push({ userId, text: message.content })
+                    await options.during?.("dm")
                 },
             },
         },
@@ -166,5 +180,76 @@ describe("movie night sweep", () => {
         assert.equal(night?.status, "ended")
         assert.equal(edits[0]?.id, "post")
         assert.ok(!edits[0]?.text.includes("join#"))
+    })
+})
+
+describe("movie nights that close while the bot is posting", () => {
+    it("does not announce a night that ended while its hosts were messaged", async () => {
+        const [night] = useNights(makeNight())
+        useMovieNightApi(() => openRoom)
+        const { client, posts } = discord({
+            during: () => {
+                if (night) night.status = "ended"
+            },
+        })
+
+        await sweepMovieNights(client, MINUTE)
+
+        assert.equal(posts.length, 0)
+    })
+
+    it("takes down an announcement whose night ended before its id was saved", async () => {
+        const [night] = useNights(makeNight())
+        useMovieNightApi(() => openRoom)
+        const fake = discord({
+            during: async (what) => {
+                if (what === "post") await finishNight(fake.client, { ...night } as MovieNight)
+            },
+        })
+
+        await sweepMovieNights(fake.client, MINUTE)
+
+        assert.equal(night?.status, "ended")
+        assert.equal(fake.edits.at(-1)?.id, "post-1")
+        assert.match(fake.edits.at(-1)?.text ?? "", /has ended/)
+    })
+
+    it("closes an announcement posted after the night was read", async () => {
+        const stale = makeNight({ status: "open", roomId: "room-1" })
+        useNights({ ...stale, announcementMessageId: "post" })
+        useMovieNightApi(() => openRoom)
+        const { client, edits } = discord()
+
+        await finishNight(client, stale)
+
+        assert.equal(edits[0]?.id, "post")
+    })
+
+    it("does not leave a live link when a film change overlaps the end", async () => {
+        const open = makeNight({
+            status: "open",
+            roomId: "room-1",
+            announcementMessageId: "post",
+        })
+        useNights({ ...open, status: "ended" })
+        useMovieNightApi(() => openRoom)
+        const { client, edits } = discord()
+
+        const { room } = openRoom.body as { room: MovieNightRoom }
+        await refreshAnnouncement(client, open, room)
+
+        assert.match(edits.at(-1)?.text ?? "", /has ended/)
+    })
+
+    it("ends the room when the opened night cannot be saved", async () => {
+        useNights(makeNight())
+        const calls = useMovieNightApi(() => openRoom)
+        mock.method(movieNightDb, "moveNight", async () => {
+            throw new Error("database is down")
+        })
+
+        await assert.rejects(openNightNow(discord().client, 1), /database is down/)
+
+        assert.equal(calls.at(-1)?.path, "rooms/room-1/end")
     })
 })

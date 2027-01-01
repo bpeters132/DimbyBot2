@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
-import { afterEach, describe, it } from "node:test"
+import { afterEach, describe, it, mock } from "node:test"
 import type { AutocompleteInteraction } from "discord.js"
 import movieNight from "../../../src/commands/admin/Movie-Night.js"
+import { movieNightDb } from "../../../src/repositories/movieNightRepository.js"
 import {
     createBotClientFake,
     createSlashInteraction,
@@ -85,5 +86,44 @@ describe("/movienight access", () => {
             ["GET rooms/room-1", "POST rooms/room-1/next", "POST rooms/room-1/end"]
         )
         assert.equal(night?.status, "ended")
+    })
+})
+
+describe("/movienight schedule", () => {
+    it("closes the notice when the night is cancelled while it is posting", async () => {
+        const night = makeNight({ noticeMessageId: null })
+        useNights(night)
+        useMovieNightApi(() => openRoom)
+        mock.method(movieNightDb, "createNight", async () => ({ ...night }))
+        const edits: { id: string; text: string }[] = []
+        const channel = {
+            isTextBased: () => true,
+            isDMBased: () => false,
+            permissionsFor: () => ({ has: () => true }),
+            send: async () => {
+                night.status = "cancelled"
+                return { id: "notice-1" }
+            },
+            messages: {
+                edit: async (id: string, message: unknown) => {
+                    edits.push({ id, text: JSON.stringify(message) })
+                },
+            },
+        }
+        const { interaction } = createSlashInteraction({
+            guild: { id: GUILD },
+            subcommand: "schedule",
+            options: { date: "2099-01-01", time: "20:00" },
+        })
+
+        await movieNight.execute(
+            interaction,
+            createBotClientFake({
+                extra: { user: { id: "1" }, channels: { fetch: async () => channel } },
+            })
+        )
+
+        assert.equal(edits[0]?.id, "notice-1")
+        assert.match(edits[0]?.text ?? "", /Cancelled/)
     })
 })

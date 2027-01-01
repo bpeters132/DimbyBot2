@@ -58,8 +58,10 @@ export function announcementMessage(
     }
 }
 
+export type ClosedStatus = "ended" | "cancelled" | "failed"
+
 /** Replaces a notice or announcement once it no longer applies. */
-export function closedMessage(night: MovieNight, status: "ended" | "cancelled" | "failed") {
+export function closedMessage(night: MovieNight, status: ClosedStatus) {
     const line = {
         ended: "This movie night has ended.",
         cancelled: `Cancelled. It was set for ${movieNightTime(night)}.`,

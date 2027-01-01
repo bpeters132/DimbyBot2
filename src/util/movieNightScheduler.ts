@@ -16,6 +16,7 @@ import {
     errorText,
     hostLinksText,
     movieNightErrorText,
+    type ClosedStatus,
 } from "./movieNightMessages.js"
 
 const SWEEP_MS = 30 * 1000
@@ -103,8 +104,7 @@ async function openDueNight(client: BotClient, night: MovieNight, now: number): 
 
 async function failNight(client: BotClient, night: MovieNight, reason: string): Promise<void> {
     failingSince.delete(night.id)
-    if (!(await movieNightDb.moveNight(night.id, "scheduled", "failed"))) return
-    await editPost(client, night, night.noticeMessageId, closedMessage(night, "failed"))
+    if (!(await closeNight(client, night, "scheduled", "failed"))) return
     await sendDm(client, night.createdBy, `**${night.name}** could not be opened. ${reason}`)
 }
 
@@ -132,7 +132,14 @@ async function openNight(client: BotClient, scheduled: MovieNight): Promise<bool
         roomId: room.roomId,
         ...(filmMissing ? { mediaId: null, mediaLabel: null } : {}),
     }
-    if (!(await movieNightDb.moveNight(scheduled.id, "scheduled", "open", changes))) {
+    const opened = await movieNightDb
+        .moveNight(scheduled.id, "scheduled", "open", changes)
+        .catch(async (error: unknown) => {
+            // Nothing would know about the room, so it would hold its place until it timed out.
+            await endMovieNightRoom(room.roomId)
+            throw error
+        })
+    if (!opened) {
         // Cancelled while the room was being made.
         await endMovieNightRoom(room.roomId)
         return false
@@ -173,10 +180,13 @@ async function announce(client: BotClient, night: MovieNight, room: MovieNightRo
     try {
         const settings = await movieNightDb.getSettings(night.guildId)
         const channel = await fetchChannel(client, night.channelId)
+        // It may have ended while the hosts were being messaged.
+        if ((await movieNightDb.getNight(night.id))?.status !== "open") return
         const message = await channel.send(
             announcementMessage(night, room, settings?.mentionRoleId ?? null)
         )
         await movieNightDb.updateNight(night.id, { announcementMessageId: message.id })
+        await closePostIfOver(client, night.id, message.id)
     } catch (error: unknown) {
         client.warn(`[movie-night] Could not announce #${night.id}: ${errorText(error)}`)
         await sendDm(
@@ -227,15 +237,41 @@ async function checkOpenNights(client: BotClient): Promise<void> {
 
 /** Marks a night ended and takes its link down. */
 export async function finishNight(client: BotClient, night: MovieNight): Promise<void> {
-    if (!(await movieNightDb.moveNight(night.id, "open", "ended"))) return
-    await editPost(client, night, night.announcementMessageId, closedMessage(night, "ended"))
+    await closeNight(client, night, "open", "ended")
 }
 
 /** @returns false when the night had already opened or closed. */
-export async function cancelNight(client: BotClient, night: MovieNight): Promise<boolean> {
-    if (!(await movieNightDb.moveNight(night.id, "scheduled", "cancelled"))) return false
-    await editPost(client, night, night.noticeMessageId, closedMessage(night, "cancelled"))
+export function cancelNight(client: BotClient, night: MovieNight): Promise<boolean> {
+    return closeNight(client, night, "scheduled", "cancelled")
+}
+
+/** @returns false when the night was no longer in `from`. */
+async function closeNight(
+    client: BotClient,
+    night: MovieNight,
+    from: "scheduled" | "open",
+    to: ClosedStatus
+): Promise<boolean> {
+    if (!(await movieNightDb.moveNight(night.id, from, to))) return false
+    // Read again, because its post may have gone up since `night` was read.
+    const closed = (await movieNightDb.getNight(night.id)) ?? night
+    const messageId = from === "open" ? closed.announcementMessageId : closed.noticeMessageId
+    await editPost(client, closed, messageId, closedMessage(closed, to))
     return true
+}
+
+/**
+ * Takes down a post that went up while its night was closing. Call it after saving the message
+ * id: {@link closeNight} changes the status before reading the id, so one of the two sees it.
+ */
+export async function closePostIfOver(
+    client: BotClient,
+    nightId: number,
+    messageId: string | null
+): Promise<void> {
+    const night = await movieNightDb.getNight(nightId)
+    if (!night || night.status === "scheduled" || night.status === "open") return
+    await editPost(client, night, messageId, closedMessage(night, night.status))
 }
 
 /** Shows a changed film in the announcement. */
@@ -247,6 +283,7 @@ export async function refreshAnnouncement(
     const settings = await movieNightDb.getSettings(night.guildId)
     const message = announcementMessage(night, room, settings?.mentionRoleId ?? null)
     await editPost(client, night, night.announcementMessageId, message)
+    await closePostIfOver(client, night.id, night.announcementMessageId)
 }
 
 async function editPost(
