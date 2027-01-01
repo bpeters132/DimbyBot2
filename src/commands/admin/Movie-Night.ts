@@ -462,13 +462,14 @@ async function handleSchedule(
         await closePostIfOver(client, saved, notice.id)
     } catch (error: unknown) {
         client.warn(`[movie-night] Could not post notice #${night.id}: ${errorText(error)}`)
-        await cancelNight(client, night)
-        // Its id was not saved, so nothing else can take it down.
+        // Its id was not saved, so nothing else can take it down. Do this before cancelling, which
+        // needs the database and may fail too.
         await notice?.delete().catch((deleteError: unknown) => {
             client.warn(
                 `[movie-night] Could not delete notice #${night.id}: ${errorText(deleteError)}`
             )
         })
+        await cancelNight(client, night)
         throw new UserError(
             `I could not finish posting in <#${channel.id}>, so nothing was scheduled.`
         )
