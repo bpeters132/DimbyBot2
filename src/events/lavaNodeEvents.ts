@@ -7,6 +7,11 @@
 
 import type { LavalinkNode } from "lavalink-client"
 import type BotClient from "../lib/BotClient.js"
+import {
+    noteLavalinkNodeDisconnected,
+    noteLavalinkNodeReady,
+    readLavalinkReadyResumed,
+} from "../util/recoverLivePlayersAfterNodeConnect.js"
 import { tryRestorePlayerSessionsOnLavalinkConnect } from "../util/restorePlayerSessions.js"
 
 export default async (client: BotClient) => {
@@ -40,6 +45,7 @@ export default async (client: BotClient) => {
         // Emitted when a Lavalink node disconnects from the Lavalink server.
         // Includes the disconnection code and reason.
         .on("disconnect", (node: LavalinkNode, reason: { code?: number; reason?: string }) => {
+            noteLavalinkNodeDisconnected(node.id)
             client.warn(
                 `Lavalink Node ${node.id} DISCONNECTED. Code: ${reason.code ?? "?"}, Reason: ${reason.reason ?? "?"}`
             )
@@ -76,6 +82,8 @@ export default async (client: BotClient) => {
         // Emitted for every raw message received from the Lavalink node. Useful for debugging.
         // This event can be very noisy and is typically commented out in production.
         .on("raw", (node: LavalinkNode, payload: unknown) => {
+            const resumed = readLavalinkReadyResumed(payload)
+            if (resumed !== null) noteLavalinkNodeReady(node.id, resumed)
             client.debug(`Lavalink Node ${node.id} RAW: ${JSON.stringify(payload)}`)
         })
 }
