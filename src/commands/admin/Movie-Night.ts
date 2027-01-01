@@ -462,26 +462,26 @@ async function handleSchedule(
         await closePostIfOver(client, saved, notice.id)
     } catch (error: unknown) {
         client.warn(`[movie-night] Could not post notice #${night.id}: ${errorText(error)}`)
-        // Its id was not saved, so nothing else can take it down. Do this before cancelling, which
-        // needs the database and may fail too.
+        const label = `**${escapeMarkdown(night.name)}** (#${night.id})`
+        let outcome = "so nothing was scheduled."
+        // Cancel first, so the night cannot open while Discord is deleting the notice.
+        try {
+            if (!(await cancelNight(client, night))) {
+                outcome = `but ${label} had already opened or closed. Check \`/movienight list\`.`
+            }
+        } catch (cancelError: unknown) {
+            client.error(
+                `[movie-night] Could not cancel #${night.id} after its notice failed: ${errorText(cancelError)}`
+            )
+            outcome = `and could not cancel ${label}. It may still open on ${movieNightTime(night)}. Before scheduling it again, check \`/movienight list\` and remove it with \`/movienight cancel\`.`
+        }
+        // Its id was not saved, so nothing else can take it down, even if the cancel failed.
         await notice?.delete().catch((deleteError: unknown) => {
             client.warn(
                 `[movie-night] Could not delete notice #${night.id}: ${errorText(deleteError)}`
             )
         })
-        try {
-            await cancelNight(client, night)
-        } catch (cancelError: unknown) {
-            client.error(
-                `[movie-night] Could not cancel #${night.id} after its notice failed: ${errorText(cancelError)}`
-            )
-            throw new UserError(
-                `I could not finish posting in <#${channel.id}>, and could not cancel **${escapeMarkdown(night.name)}** (#${night.id}). It may still open on ${movieNightTime(night)}. Before scheduling it again, check \`/movienight list\` and remove it with \`/movienight cancel\`.`
-            )
-        }
-        throw new UserError(
-            `I could not finish posting in <#${channel.id}>, so nothing was scheduled.`
-        )
+        throw new UserError(`I could not finish posting in <#${channel.id}>, ${outcome}`)
     }
     return interaction.editReply({
         content: [

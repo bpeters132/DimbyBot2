@@ -96,7 +96,8 @@ describe("/movienight schedule", () => {
         useMovieNightApi(() => openRoom)
         mock.method(movieNightDb, "createNight", async () => ({ ...night }))
         const edits: { id: string; text: string }[] = []
-        const deleted: string[] = []
+        /** The night's status each time its notice was deleted. */
+        const deletedWhile: string[] = []
         const channel = {
             isTextBased: () => true,
             isDMBased: () => false,
@@ -106,7 +107,7 @@ describe("/movienight schedule", () => {
                 return {
                     id: "notice-1",
                     delete: async () => {
-                        deleted.push("notice-1")
+                        deletedWhile.push(night.status)
                     },
                 }
             },
@@ -127,23 +128,34 @@ describe("/movienight schedule", () => {
                 extra: { user: { id: "1" }, channels: { fetch: async () => channel } },
             })
         )
-        return { night, edits, deleted, reply: messageContents(calls).join("\n") }
+        return { night, edits, deletedWhile, reply: messageContents(calls).join("\n") }
     }
 
-    it("removes the notice when its id cannot be saved", async () => {
-        const { night, deleted, reply } = await schedule(() => {
+    it("cancels the night, then removes the notice, when its id cannot be saved", async () => {
+        const { deletedWhile, reply } = await schedule(() => {
             mock.method(movieNightDb, "updateNight", async () => {
                 throw new Error("database is down")
             })
         })
 
-        assert.equal(night.status, "cancelled")
-        assert.deepEqual(deleted, ["notice-1"])
+        assert.deepEqual(deletedWhile, ["cancelled"])
         assert.match(reply, /nothing was scheduled/)
     })
 
+    it("says so when the night opened before it could be cancelled", async () => {
+        const { deletedWhile, reply } = await schedule((night) => {
+            night.status = "open"
+            mock.method(movieNightDb, "updateNight", async () => {
+                throw new Error("database is down")
+            })
+        })
+
+        assert.deepEqual(deletedWhile, ["open"])
+        assert.match(reply, /#1\) had already opened/)
+    })
+
     it("removes the unsaved notice and names the night when it cannot be cancelled", async () => {
-        const { deleted, reply } = await schedule(() => {
+        const { deletedWhile, reply } = await schedule(() => {
             for (const method of ["updateNight", "moveNight"] as const) {
                 mock.method(movieNightDb, method, async () => {
                     throw new Error("database is down")
@@ -151,7 +163,7 @@ describe("/movienight schedule", () => {
             }
         })
 
-        assert.deepEqual(deleted, ["notice-1"])
+        assert.deepEqual(deletedWhile, ["scheduled"])
         assert.match(reply, /#1\).*may still open.*\/movienight cancel/)
     })
 
