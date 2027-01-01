@@ -54,12 +54,6 @@ export function movieNightConfig(): MovieNightConfig | null {
     return { publicUrl, apiUrl, token }
 }
 
-/** Whether a server may use movie nights. An empty list allows none. */
-export function isMovieNightGuild(guildId: string): boolean {
-    const allowed = (process.env.MOVIE_NIGHT_GUILD_IDS ?? "").split(",").map((id) => id.trim())
-    return movieNightConfig() !== null && allowed.includes(guildId)
-}
-
 /** Turns a path from the API into a link people can open. */
 export function movieNightLink(path: string): string {
     const config = movieNightConfig()

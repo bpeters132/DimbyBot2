@@ -22,7 +22,7 @@ import {
     endMovieNightRoom,
     getMovieNightItem,
     getMovieNightRoom,
-    isMovieNightGuild,
+    movieNightConfig,
     MovieNightError,
     searchMovieNightEpisodes,
     searchMovieNightTitles,
@@ -212,7 +212,7 @@ export default {
     async autocomplete(interaction: AutocompleteInteraction, client: BotClient): Promise<void> {
         const { guildId } = interaction
         let choices: { name: string; value: string }[] = []
-        if (guildId && isMovieNightGuild(guildId)) {
+        if (guildId && movieNightConfig()) {
             try {
                 choices = await findChoices(interaction, guildId)
             } catch (error: unknown) {
@@ -228,9 +228,9 @@ export default {
 
     async execute(interaction: ChatInputCommandInteraction, client: BotClient): Promise<unknown> {
         const { guildId } = interaction
-        if (!guildId || !isMovieNightGuild(guildId)) {
+        if (!guildId || !movieNightConfig()) {
             return interaction.reply({
-                content: "Movie nights are not available in this server.",
+                content: "Movie nights are not available right now.",
                 flags: [MessageFlags.Ephemeral],
             })
         }

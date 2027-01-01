@@ -33,16 +33,24 @@ async function run(guildId: string, subcommand: string, options: Record<string, 
 }
 
 describe("/movienight access", () => {
-    it("refuses a server that is not on the list", async () => {
+    it("works in any server, for its own night", async () => {
         useNights({ ...openNight, guildId: "300" })
-        const api = useMovieNightApi(() => openRoom)
+        useMovieNightApi(() => openRoom)
 
-        assert.match(await run("300", "links"), /not available in this server/)
+        assert.ok((await run("300", "links")).includes(HOST_PATH))
+    })
+
+    it("refuses everyone when Movie Night is not set up", async () => {
+        useNights({ ...openNight })
+        const api = useMovieNightApi(() => openRoom)
+        delete process.env.MOVIE_NIGHT_BOT_TOKEN
+
+        assert.match(await run(GUILD, "links"), /not available right now/)
 
         let choices: unknown
         await movieNight.autocomplete(
             {
-                guildId: "300",
+                guildId: GUILD,
                 options: { getFocused: () => ({ name: "title", value: "heat" }) },
                 respond: async (given: unknown) => {
                     choices = given
@@ -51,15 +59,6 @@ describe("/movienight access", () => {
             createBotClientFake()
         )
         assert.deepEqual(choices, [])
-        assert.equal(api.length, 0)
-    })
-
-    it("refuses every server when the list is empty", async () => {
-        useNights({ ...openNight })
-        const api = useMovieNightApi(() => openRoom)
-        process.env.MOVIE_NIGHT_GUILD_IDS = ""
-
-        assert.match(await run(GUILD, "links"), /not available in this server/)
         assert.equal(api.length, 0)
     })
 

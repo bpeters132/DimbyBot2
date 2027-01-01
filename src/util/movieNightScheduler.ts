@@ -5,7 +5,6 @@ import {
     createMovieNightRoom,
     endMovieNightRoom,
     getMovieNightRoom,
-    isMovieNightGuild,
     movieNightConfig,
     MovieNightError,
     type MovieNightRoom,
@@ -82,9 +81,6 @@ async function openDueNights(client: BotClient, now: number): Promise<void> {
 }
 
 async function openDueNight(client: BotClient, night: MovieNight, now: number): Promise<void> {
-    if (!isMovieNightGuild(night.guildId)) {
-        return failNight(client, night, "This server can no longer use movie nights.")
-    }
     const since = failingSince.get(night.id)
     if (since === undefined && now - night.startsAt.getTime() > LATE_MS) {
         return failNight(client, night, "I was offline at the start time.")

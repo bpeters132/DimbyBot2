@@ -7,7 +7,6 @@ export const HOST_PATH = "/join#host-secret"
 const ENV = {
     MOVIE_NIGHT_PUBLIC_URL: "https://movies.test",
     MOVIE_NIGHT_BOT_TOKEN: "test-token",
-    MOVIE_NIGHT_GUILD_IDS: `${GUILD}, 200`,
 }
 
 export function makeNight(changes: Partial<MovieNight> = {}): MovieNight {

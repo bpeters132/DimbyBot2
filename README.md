@@ -102,14 +102,13 @@ Companion and yt-cipher do **not** silence Lavalink youtube-plugin login message
 
 `/movienight` schedules and runs watch parties on [Almighty Movie Night](https://github.com/bpeters132/Almighty-Movie-Night). At the start time the bot opens a room with the film paused, sends the host link by direct message, and posts the viewer link and room code in the announcement channel.
 
-| Variable                 | Use                                                                              |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `MOVIE_NIGHT_PUBLIC_URL` | Address people open in a browser                                                 |
-| `MOVIE_NIGHT_API_URL`    | Optional address for the bot to use instead, such as one on the LAN              |
-| `MOVIE_NIGHT_BOT_TOKEN`  | Same value as `BOT_API_TOKEN` in Almighty Movie Night                            |
-| `MOVIE_NIGHT_GUILD_IDS`  | Discord servers that may use the command, separated by commas. Empty allows none |
+| Variable                 | Use                                                                 |
+| ------------------------ | ------------------------------------------------------------------- |
+| `MOVIE_NIGHT_PUBLIC_URL` | Address people open in a browser                                    |
+| `MOVIE_NIGHT_API_URL`    | Optional address for the bot to use instead, such as one on the LAN |
+| `MOVIE_NIGHT_BOT_TOKEN`  | Same value as `BOT_API_TOKEN` in Almighty Movie Night               |
 
-Deploy the slash commands after setting these, then run `/movienight setup` in the server to choose a channel, time zone, and role to ping. The commands need Manage Server unless you change that in Discord's integration settings. A co-host without access to the command still gets the host link by direct message.
+Every server the bot is in can use the command, and each one sees only its own movie nights. Deploy the slash commands after setting these, then run `/movienight setup` in the server to choose a channel, time zone, and role to ping. The commands need Manage Server unless you change that in Discord's integration settings. A co-host without access to the command still gets the host link by direct message.
 
 ## Project Structure
 
