@@ -142,7 +142,7 @@ describe("/movienight schedule", () => {
         assert.match(reply, /nothing was scheduled/)
     })
 
-    it("removes the unsaved notice when the night cannot be cancelled either", async () => {
+    it("removes the unsaved notice and names the night when it cannot be cancelled", async () => {
         const { deleted, reply } = await schedule(() => {
             for (const method of ["updateNight", "moveNight"] as const) {
                 mock.method(movieNightDb, method, async () => {
@@ -152,7 +152,7 @@ describe("/movienight schedule", () => {
         })
 
         assert.deepEqual(deleted, ["notice-1"])
-        assert.doesNotMatch(reply, /nothing was scheduled/)
+        assert.match(reply, /#1\).*may still open.*\/movienight cancel/)
     })
 
     it("closes the notice when the night is cancelled while it is posting", async () => {

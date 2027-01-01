@@ -469,7 +469,16 @@ async function handleSchedule(
                 `[movie-night] Could not delete notice #${night.id}: ${errorText(deleteError)}`
             )
         })
-        await cancelNight(client, night)
+        try {
+            await cancelNight(client, night)
+        } catch (cancelError: unknown) {
+            client.error(
+                `[movie-night] Could not cancel #${night.id} after its notice failed: ${errorText(cancelError)}`
+            )
+            throw new UserError(
+                `I could not finish posting in <#${channel.id}>, and could not cancel **${escapeMarkdown(night.name)}** (#${night.id}). It may still open on ${movieNightTime(night)}. Before scheduling it again, check \`/movienight list\` and remove it with \`/movienight cancel\`.`
+            )
+        }
         throw new UserError(
             `I could not finish posting in <#${channel.id}>, so nothing was scheduled.`
         )
